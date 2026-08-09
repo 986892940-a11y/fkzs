@@ -6,7 +6,7 @@ import path from 'path';
 import fs from 'fs';
 import crypto from 'crypto';
 import { fileURLToPath } from 'url';
-import { getVoiceMemosList, getVoiceMemoByPath, launchVoiceMemosApp, openVoiceMemosFolder, getLatestRecordingFile } from './services/voiceMemos.js';
+import { copyVoiceMemoTranscript, getVoiceMemosList, getVoiceMemoByPath, launchVoiceMemosApp, openVoiceMemosFolder, getLatestRecordingFile } from './services/voiceMemos.js';
 import { generateFeedbackFromText, generateFeedbackFromAudio, transcribeAudioToText } from './services/gemini.js';
 import { composeKnowledgeCardImage } from './services/imageCardComposer.js';
 import { generateFeedbackPDF } from './services/pdfGenerator.js';
@@ -147,6 +147,21 @@ app.post('/api/open-voice-memos-dir', async (req, res) => {
     res.json(result);
   } catch (err) {
     res.status(500).json({ success: false, message: err.message });
+  }
+});
+
+// 使用 macOS 已有听写结果，避免重复上传音频进行云端转写。
+app.post('/api/copy-memo-transcript', async (req, res) => {
+  try {
+    const result = await copyVoiceMemoTranscript(req.body?.memoPath);
+    res.json({
+      success: true,
+      filename: result.memo.name,
+      transcript: result.transcript,
+      source: 'voice-memos'
+    });
+  } catch (err) {
+    res.status(422).json({ success: false, message: err.message || '无法读取语音备忘录听写文本' });
   }
 });
 
@@ -376,6 +391,27 @@ app.use((err, req, res, next) => {
   next(err);
 });
 
-app.listen(PORT, HOST, () => {
-  console.log(`🚀 [Backend API] 反馈助手后端服务已成功启动，监听端口: http://${HOST}:${PORT}`);
-});
+let serverInstance = null;
+
+export function startFeedbackServer() {
+  if (serverInstance) return serverInstance;
+  serverInstance = app.listen(PORT, HOST, () => {
+    console.log(`🚀 [Backend API] 反馈助手后端服务已成功启动，监听端口: http://${HOST}:${PORT}`);
+  });
+  return serverInstance;
+}
+
+export function stopFeedbackServer() {
+  return new Promise((resolve, reject) => {
+    if (!serverInstance) return resolve();
+    serverInstance.close((error) => {
+      serverInstance = null;
+      if (error) reject(error);
+      else resolve();
+    });
+  });
+}
+
+if (process.env.FEEDBACK_AUTOSTART !== 'false') {
+  startFeedbackServer();
+}

@@ -10,6 +10,32 @@ const __dirname = path.dirname(__filename);
 let mainWindow;
 const localApiToken = crypto.randomBytes(32).toString('hex');
 process.env.FEEDBACK_API_TOKEN = localApiToken;
+const bridgeMode = process.argv.includes('--bridge');
+let bridgeManifestPath = '';
+
+async function publishBridgeManifest() {
+  bridgeManifestPath = path.join(app.getPath('userData'), 'bridge.json');
+  const manifest = {
+    version: 1,
+    pid: process.pid,
+    port: Number(process.env.PORT || 5001),
+    token: localApiToken,
+    updatedAt: new Date().toISOString()
+  };
+  await fs.promises.mkdir(path.dirname(bridgeManifestPath), { recursive: true });
+  await fs.promises.writeFile(bridgeManifestPath, JSON.stringify(manifest), { encoding: 'utf8', mode: 0o600 });
+  await fs.promises.chmod(bridgeManifestPath, 0o600);
+}
+
+async function removeBridgeManifest() {
+  if (!bridgeManifestPath) return;
+  try {
+    const current = JSON.parse(await fs.promises.readFile(bridgeManifestPath, 'utf8'));
+    if (current.token === localApiToken) await fs.promises.unlink(bridgeManifestPath);
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.warn('[Electron Main] 清理桥接清单失败:', error.message);
+  }
+}
 
 // 1. 在 Electron 主进程中优雅同进程启动 Express 后端 API 服务
 async function startBackendService() {
@@ -104,14 +130,23 @@ function setupIpcHandlers() {
 // 应用生命周期
 app.whenReady().then(async () => {
   await startBackendService();
+  await publishBridgeManifest();
   setupIpcHandlers();
-  createWindow();
+  if (!bridgeMode) {
+    createWindow();
+  } else if (process.platform === 'darwin') {
+    app.dock?.hide();
+  }
 
   app.on('activate', () => {
     if (BrowserWindow.getAllWindows().length === 0) {
       createWindow();
     }
   });
+});
+
+app.on('before-quit', () => {
+  void removeBridgeManifest();
 });
 
 app.on('window-all-closed', () => {

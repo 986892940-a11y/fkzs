@@ -1,10 +1,11 @@
 import fs from 'fs';
 import path from 'path';
 import os from 'os';
-import { exec } from 'child_process';
+import { exec, execFile } from 'child_process';
 import util from 'util';
 
 const execAsync = util.promisify(exec);
+const execFileAsync = util.promisify(execFile);
 
 // 涵盖所有 macOS 系统的语音备忘录原生存储目录
 const CANDIDATE_DIRS = [
@@ -101,6 +102,65 @@ export function getVoiceMemoByPath(memoPath) {
   if (typeof memoPath !== 'string' || !memoPath) return null;
   const normalizedPath = path.resolve(memoPath);
   return getVoiceMemosList().find((memo) => path.resolve(memo.path) === normalizedPath) || null;
+}
+
+/**
+ * 通过 macOS 辅助功能读取语音备忘录已生成的听写文本。
+ * 此能力依赖系统语言与语音备忘录当前 UI；失败时由调用方选择云端转写兜底。
+ */
+export async function copyVoiceMemoTranscript(memoPath) {
+  const memo = getVoiceMemoByPath(memoPath);
+  if (!memo) {
+    throw new Error('只能读取应用已列出的本地录音');
+  }
+
+  const script = `
+on run argv
+  set memoTitle to item 1 of argv
+  tell application "Voice Memos" to activate
+  delay 1
+  tell application "System Events"
+    tell process "Voice Memos"
+      set frontmost to true
+      keystroke "f" using {command down}
+      delay 0.3
+      keystroke memoTitle
+      delay 1
+      key code 36
+      delay 1
+      set transcriptLabels to {"Show Transcript", "View Transcript", "显示听写文本", "查看听写文本", "听写文本", "Transcript"}
+      set didOpenTranscript to false
+      repeat with transcriptLabel in transcriptLabels
+        try
+          click button (transcriptLabel as text) of window 1
+          set didOpenTranscript to true
+          exit repeat
+        end try
+      end repeat
+      if didOpenTranscript is false then error "未找到“听写文本”按钮。请确认该录音已完成听写，并已授予辅助功能权限。"
+      delay 0.8
+      keystroke "a" using {command down}
+      keystroke "c" using {command down}
+      delay 0.3
+    end tell
+  end tell
+  return the clipboard as text
+end run`;
+
+  try {
+    const { stdout } = await execFileAsync('osascript', ['-e', script, memo.name], {
+      timeout: 15_000,
+      maxBuffer: 8 * 1024 * 1024
+    });
+    const transcript = stdout.trim();
+    if (!transcript) {
+      throw new Error('语音备忘录没有返回听写文本');
+    }
+    return { memo, transcript };
+  } catch (error) {
+    const message = error?.stderr?.trim() || error?.message || '读取语音备忘录听写文本失败';
+    throw new Error(`无法自动读取“${memo.name}”的听写文本：${message}`);
+  }
 }
 
 /**
