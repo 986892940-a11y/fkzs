@@ -8,7 +8,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     saveGeminiKey: (apiKey) => ipcRenderer.invoke('credentials:save-gemini-key', apiKey),
     clearGeminiKey: () => ipcRenderer.invoke('credentials:clear-gemini-key'),
     saveImageProvider: (config) => ipcRenderer.invoke('credentials:save-image-provider', config),
-    clearSeedreamKey: () => ipcRenderer.invoke('credentials:clear-seedream-key')
+    clearSeedreamKey: () => ipcRenderer.invoke('credentials:clear-seedream-key'),
+    saveModelConfiguration: (configuration) => ipcRenderer.invoke('credentials:save-model-configuration', configuration),
+    clearProviderKey: (provider) => ipcRenderer.invoke('credentials:clear-provider-key', provider),
+    listProviderModels: (request) => ipcRenderer.invoke('credentials:list-provider-models', request)
   },
   /**
    * 保存 PDF 文件

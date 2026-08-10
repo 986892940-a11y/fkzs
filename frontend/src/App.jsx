@@ -32,6 +32,34 @@ const DEFAULT_QUICK_THEMES = [
 
 const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
 const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-4-0-250828';
+const PROVIDER_LABELS = {
+  gemini: 'Gemini',
+  seedream: '豆包 Seedream',
+  openai: 'OpenAI',
+  deepseek: 'DeepSeek',
+  kimi: 'Kimi',
+  qwen: '通义千问'
+};
+const DEFAULT_MODEL_CONFIGURATION = {
+  feedbackProvider: 'gemini',
+  feedbackModel: 'gemini-3.5-flash',
+  transcriptionProvider: 'gemini',
+  transcriptionModel: 'gemini-3.5-flash',
+  imageProvider: 'gemini',
+  imageModel: 'gemini-3-pro-image-preview',
+  openaiBaseUrl: 'https://api.openai.com/v1',
+  deepseekBaseUrl: 'https://api.deepseek.com/v1',
+  kimiBaseUrl: 'https://api.moonshot.ai/v1',
+  qwenBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
+  seedreamBaseUrl: DEFAULT_SEEDREAM_BASE_URL
+};
+const DEFAULT_MODELS_BY_TASK = {
+  feedback: {
+    gemini: 'gemini-3.5-flash', openai: 'gpt-5-mini', deepseek: 'deepseek-v4-flash', kimi: 'kimi-k2.6', qwen: 'qwen-plus'
+  },
+  transcription: { gemini: 'gemini-3.5-flash', openai: 'gpt-4o-mini-transcribe' },
+  image: { gemini: 'gemini-3-pro-image-preview', seedream: DEFAULT_SEEDREAM_MODEL, openai: 'gpt-image-2', qwen: 'wan2.6-t2i' }
+};
 
 export default function App() {
   // 学生与业务输入
@@ -49,13 +77,13 @@ export default function App() {
   const [posterMode, setPosterMode] = useState(() => localStorage.getItem('poster_mode') || 'single'); // single, multi, none
   const [audioInsertMode, setAudioInsertMode] = useState(() => localStorage.getItem('audio_insert_mode') || 'replace'); // replace, append
   const [autoFetchMemos, setAutoFetchMemos] = useState(() => localStorage.getItem('auto_fetch_memos') !== 'false');
-  const [apiKeyInput, setApiKeyInput] = useState('');
-  const [imageProvider, setImageProvider] = useState('gemini');
-  const [seedreamBaseUrl, setSeedreamBaseUrl] = useState(DEFAULT_SEEDREAM_BASE_URL);
-  const [seedreamModel, setSeedreamModel] = useState(DEFAULT_SEEDREAM_MODEL);
-  const [seedreamApiKeyInput, setSeedreamApiKeyInput] = useState('');
   const [credentialStatus, setCredentialStatus] = useState({ loading: true, geminiConfigured: false, seedreamConfigured: false, secureStorageAvailable: false });
   const [credentialNotice, setCredentialNotice] = useState('');
+  const [modelConfiguration, setModelConfiguration] = useState(DEFAULT_MODEL_CONFIGURATION);
+  const [providerApiKeyInputs, setProviderApiKeyInputs] = useState({});
+  const [providerModels, setProviderModels] = useState({});
+  const [testingProvider, setTestingProvider] = useState('');
+  const [providerTestNotice, setProviderTestNotice] = useState('');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isEditingFeedback, setIsEditingFeedback] = useState(false);
 
@@ -123,9 +151,7 @@ export default function App() {
         const status = await credentials.getStatus();
         if (isActive) {
           setCredentialStatus({ loading: false, ...status });
-          setImageProvider(status.imageProvider || 'gemini');
-          setSeedreamBaseUrl(status.seedreamBaseUrl || DEFAULT_SEEDREAM_BASE_URL);
-          setSeedreamModel(status.seedreamModel || DEFAULT_SEEDREAM_MODEL);
+          setModelConfiguration({ ...DEFAULT_MODEL_CONFIGURATION, ...(status.modelConfiguration || {}) });
           if (legacyApiKey?.trim()) setCredentialNotice('已将旧版 API Key 转入系统安全存储。');
         }
       } catch (err) {
@@ -177,28 +203,14 @@ export default function App() {
       const credentials = window.electronAPI?.credentials;
       if (!credentials) throw new Error('当前运行环境未提供系统安全存储');
 
-      if (apiKeyInput.trim()) {
-        await window.electronAPI.credentials.saveGeminiKey(apiKeyInput);
-        setApiKeyInput('');
-        setCredentialStatus((status) => ({ ...status, loading: false, geminiConfigured: true, secureStorageAvailable: true }));
-        setCredentialNotice('Gemini API Key 已加密保存到本机系统安全存储。');
-      }
-
-      if (imageProvider === 'seedream' && !seedreamApiKeyInput.trim() && !credentialStatus.seedreamConfigured) {
-        throw new Error('首次使用豆包 Seedream 前，请填写它的 API Key。');
-      }
-
-      const status = await credentials.saveImageProvider({
-        imageProvider,
-        seedreamBaseUrl,
-        seedreamModel,
-        seedreamApiKey: seedreamApiKeyInput
+      const status = await credentials.saveModelConfiguration({
+        config: modelConfiguration,
+        apiKeys: providerApiKeyInputs
       });
-      setSeedreamApiKeyInput('');
+      setProviderApiKeyInputs({});
       setCredentialStatus((currentStatus) => ({ ...currentStatus, loading: false, ...status }));
-      setCredentialNotice(imageProvider === 'seedream'
-        ? '豆包 Seedream 已设为海报生图模型；文本反馈与录音转写仍使用 Gemini。'
-        : '已保留原有 Gemini 海报生成流程。');
+      setModelConfiguration({ ...DEFAULT_MODEL_CONFIGURATION, ...(status.modelConfiguration || {}) });
+      setCredentialNotice('模型配置和 API Key 已加密保存到本机系统安全存储。');
     } catch (err) {
       setError(`保存模型设置失败：${err.message}`);
       return;
@@ -206,29 +218,61 @@ export default function App() {
     setShowSettingsModal(false);
   };
 
-  const handleClearSecureGeminiKey = async () => {
-    if (!window.confirm('确认删除本机安全存储中的 Gemini API Key？删除后需要重新填写才能调用 Gemini。')) return;
+  const updateModelConfiguration = (field, value) => {
+    setModelConfiguration((current) => ({ ...current, [field]: value }));
+  };
+
+  const selectTaskProvider = (task, provider) => {
+    const providerField = `${task}Provider`;
+    const modelField = `${task}Model`;
+    setModelConfiguration((current) => ({
+      ...current,
+      [providerField]: provider,
+      [modelField]: DEFAULT_MODELS_BY_TASK[task][provider] || current[modelField]
+    }));
+  };
+
+  const getTaskModels = (provider, capability, selectedModel) => {
+    const available = providerModels[provider] || [];
+    const filtered = available.filter((entry) => {
+      if (!entry.capabilities?.[capability]) return false;
+      if (provider === 'qwen' && capability === 'image') return /^(wan|wanx)/i.test(entry.id);
+      return true;
+    });
+    const models = filtered.length ? filtered.map((entry) => entry.id) : [];
+    if (selectedModel && !models.includes(selectedModel)) models.unshift(selectedModel);
+    return models;
+  };
+
+  const handleTestProvider = async (provider) => {
     try {
-      if (!window.electronAPI?.credentials) throw new Error('当前运行环境未提供系统安全存储');
-      await window.electronAPI.credentials.clearGeminiKey();
-      setApiKeyInput('');
-      setCredentialStatus((status) => ({ ...status, loading: false, geminiConfigured: false }));
-      setCredentialNotice('已删除本机安全存储中的 Gemini API Key。');
+      const credentials = window.electronAPI?.credentials;
+      if (!credentials) throw new Error('当前运行环境未提供系统安全存储');
+      setTestingProvider(provider);
+      setProviderTestNotice('');
+      const result = await credentials.listProviderModels({
+        provider,
+        apiKey: providerApiKeyInputs[provider] || '',
+        config: modelConfiguration
+      });
+      setProviderModels((current) => ({ ...current, [provider]: result.models }));
+      setProviderTestNotice(`${PROVIDER_LABELS[provider]} 连接成功，已获取 ${result.models.length} 个可用模型。`);
     } catch (err) {
-      setError(`删除 API Key 失败：${err.message}`);
+      setProviderTestNotice(`${PROVIDER_LABELS[provider]} 连接失败：${err.message}`);
+    } finally {
+      setTestingProvider('');
     }
   };
 
-  const handleClearSecureSeedreamKey = async () => {
-    if (!window.confirm('确认删除本机安全存储中的豆包 Seedream API Key？删除后不能使用豆包生成海报。')) return;
+  const handleClearProviderKey = async (provider) => {
+    if (!window.confirm(`确认删除本机安全存储中的 ${PROVIDER_LABELS[provider]} API Key？`)) return;
     try {
-      if (!window.electronAPI?.credentials) throw new Error('当前运行环境未提供系统安全存储');
-      const status = await window.electronAPI.credentials.clearSeedreamKey();
-      setSeedreamApiKeyInput('');
+      const status = await window.electronAPI.credentials.clearProviderKey(provider);
       setCredentialStatus((currentStatus) => ({ ...currentStatus, loading: false, ...status }));
-      setCredentialNotice('已删除本机安全存储中的豆包 Seedream API Key。');
+      setProviderApiKeyInputs((current) => ({ ...current, [provider]: '' }));
+      setCredentialNotice(`已删除本机保存的 ${PROVIDER_LABELS[provider]} API Key。`);
     } catch (err) {
-      setError(`删除豆包 API Key 失败：${err.message}`);
+      setError(`删除 API Key 失败：${err.message}`);
     }
   };
 
@@ -242,8 +286,8 @@ export default function App() {
       setPosterMode('single');
       setAudioInsertMode('replace');
       setAutoFetchMemos(true);
-      setApiKeyInput('');
-      setSeedreamApiKeyInput('');
+      setModelConfiguration(DEFAULT_MODEL_CONFIGURATION);
+      setProviderApiKeyInputs({});
       setQuickThemes(DEFAULT_QUICK_THEMES);
       localStorage.clear();
       setShowSettingsModal(false);
@@ -1000,6 +1044,13 @@ export default function App() {
               </button>
               <button
                 type="button"
+                onClick={() => setActiveSettingsTab('models')}
+                className={`settings-tab-btn ${activeSettingsTab === 'models' ? 'active' : ''}`}
+              >
+                🔐 模型服务
+              </button>
+              <button
+                type="button"
                 onClick={() => setActiveSettingsTab('audio')}
                 className={`settings-tab-btn ${activeSettingsTab === 'audio' ? 'active' : ''}`}
               >
@@ -1103,60 +1154,13 @@ export default function App() {
                     </select>
                   </div>
 
-                  <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
+                  <div className="settings-item">
                     <div>
                       <div className="settings-label">海报生图模型</div>
-                      <div className="settings-desc">默认 Gemini 完全保留原有知识图谱流程。切换豆包只替换海报生图，文本反馈、录音转写和 PDF 排版不变。</div>
+                      <div className="settings-desc">在“模型服务”中选择 Gemini、豆包、OpenAI 或通义千问。只替换海报生图，PDF 排版不变。</div>
                     </div>
-                    <select
-                      value={imageProvider}
-                      onChange={(e) => setImageProvider(e.target.value)}
-                      className="form-select"
-                      style={{ width: '100%' }}
-                    >
-                      <option value="gemini">Gemini（默认，保持原有海报流程）</option>
-                      <option value="seedream">豆包 Seedream（仅替换海报生图）</option>
-                    </select>
+                    <button type="button" className="btn-secondary" onClick={() => setActiveSettingsTab('models')}>配置模型</button>
                   </div>
-
-                  {imageProvider === 'seedream' && (
-                    <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
-                      <div>
-                        <div className="settings-label">豆包 Seedream 生图设置</div>
-                        <div className="settings-desc">课后反馈文本会发送到你填写的火山方舟生图服务以绘制海报；Key 加密保存，不会显示或发送回前端。</div>
-                      </div>
-                      <input
-                        type="url"
-                        placeholder="火山方舟 Base URL"
-                        value={seedreamBaseUrl}
-                        onChange={(e) => setSeedreamBaseUrl(e.target.value)}
-                        className="form-input"
-                      />
-                      <input
-                        type="text"
-                        placeholder="模型名称"
-                        value={seedreamModel}
-                        onChange={(e) => setSeedreamModel(e.target.value)}
-                        className="form-input"
-                      />
-                      <input
-                        type="password"
-                        placeholder={credentialStatus.seedreamConfigured ? '如需替换，请输入新的豆包 API Key' : '输入豆包 Seedream API Key'}
-                        value={seedreamApiKeyInput}
-                        onChange={(e) => setSeedreamApiKeyInput(e.target.value)}
-                        className="form-input"
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void handleClearSecureSeedreamKey()}
-                        disabled={credentialStatus.loading || !credentialStatus.seedreamConfigured}
-                        className="btn-secondary"
-                        style={{ fontSize: '0.78rem', padding: '0.38rem 0.7rem' }}
-                      >
-                        删除已保存的豆包 Key
-                      </button>
-                    </div>
-                  )}
 
                   {/* 评语语气风格 */}
                   <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
@@ -1176,6 +1180,66 @@ export default function App() {
                     </select>
                   </div>
 
+                </div>
+              )}
+
+              {activeSettingsTab === 'models' && (
+                <div className="settings-group">
+                  <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
+                    <div>
+                      <div className="settings-label">任务模型选择</div>
+                      <div className="settings-desc">先在下方测试并保存对应 API Key。测试成功后，该账户可用模型会显示在下拉列表中。</div>
+                    </div>
+                    <label style={{ width: '100%' }}>
+                      <div className="settings-desc">反馈文本</div>
+                      <select value={modelConfiguration.feedbackProvider} onChange={(e) => selectTaskProvider('feedback', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
+                        <option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="kimi">Kimi</option><option value="qwen">通义千问</option>
+                      </select>
+                      <select value={modelConfiguration.feedbackModel} onChange={(e) => updateModelConfiguration('feedbackModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
+                        {getTaskModels(modelConfiguration.feedbackProvider, 'text', modelConfiguration.feedbackModel).map((model) => <option key={model} value={model}>{model}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ width: '100%' }}>
+                      <div className="settings-desc">音频转写</div>
+                      <select value={modelConfiguration.transcriptionProvider} onChange={(e) => selectTaskProvider('transcription', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
+                        <option value="gemini">Gemini</option><option value="openai">OpenAI</option>
+                      </select>
+                      <select value={modelConfiguration.transcriptionModel} onChange={(e) => updateModelConfiguration('transcriptionModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
+                        {getTaskModels(modelConfiguration.transcriptionProvider, 'transcription', modelConfiguration.transcriptionModel).map((model) => <option key={model} value={model}>{model}</option>)}
+                      </select>
+                    </label>
+                    <label style={{ width: '100%' }}>
+                      <div className="settings-desc">知识图谱海报</div>
+                      <select value={modelConfiguration.imageProvider} onChange={(e) => selectTaskProvider('image', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
+                        <option value="gemini">Gemini</option><option value="seedream">豆包 Seedream</option><option value="openai">OpenAI</option><option value="qwen">通义千问</option>
+                      </select>
+                      <select value={modelConfiguration.imageModel} onChange={(e) => updateModelConfiguration('imageModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
+                        {getTaskModels(modelConfiguration.imageProvider, 'image', modelConfiguration.imageModel).map((model) => <option key={model} value={model}>{model}</option>)}
+                      </select>
+                    </label>
+                  </div>
+
+                  {['gemini', 'openai', 'deepseek', 'kimi', 'qwen', 'seedream'].map((provider) => {
+                    const baseUrlField = provider === 'openai' ? 'openaiBaseUrl' : provider === 'deepseek' ? 'deepseekBaseUrl' : provider === 'kimi' ? 'kimiBaseUrl' : provider === 'qwen' ? 'qwenBaseUrl' : provider === 'seedream' ? 'seedreamBaseUrl' : '';
+                    const isConfigured = credentialStatus.providerKeyConfigured?.[provider];
+                    return (
+                      <details key={provider} className="settings-item" defaultOpen={!isConfigured}>
+                        <summary style={{ cursor: 'pointer', fontWeight: '600' }}>
+                          {PROVIDER_LABELS[provider]} API {isConfigured ? '（已保存）' : '（未配置）'}
+                        </summary>
+                        <div style={{ display: 'flex', flexDirection: 'column', gap: '0.55rem', marginTop: '0.7rem' }}>
+                          <div className="settings-desc">Key 仅加密保存在本机系统安全存储；测试会向该服务商请求模型列表，不生成付费内容。</div>
+                          {baseUrlField && <input type="url" value={modelConfiguration[baseUrlField]} onChange={(e) => updateModelConfiguration(baseUrlField, e.target.value)} className="form-input" placeholder={`${PROVIDER_LABELS[provider]} Base URL`} />}
+                          <input type="password" value={providerApiKeyInputs[provider] || ''} onChange={(e) => setProviderApiKeyInputs((current) => ({ ...current, [provider]: e.target.value }))} className="form-input" placeholder={isConfigured ? '如需替换，请输入新的 API Key' : `输入 ${PROVIDER_LABELS[provider]} API Key`} />
+                          <div style={{ display: 'flex', gap: '0.5rem', flexWrap: 'wrap' }}>
+                            <button type="button" className="btn-secondary" onClick={() => void handleTestProvider(provider)} disabled={testingProvider === provider}>{testingProvider === provider ? '正在测试…' : '测试并获取模型'}</button>
+                            <button type="button" className="btn-secondary" onClick={() => void handleClearProviderKey(provider)} disabled={!isConfigured}>删除已保存的 Key</button>
+                          </div>
+                        </div>
+                      </details>
+                    );
+                  })}
+                  {providerTestNotice && <div className="settings-desc" style={{ color: providerTestNotice.includes('失败') ? 'var(--danger)' : 'var(--success)' }}>{providerTestNotice}</div>}
                 </div>
               )}
 

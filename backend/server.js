@@ -8,6 +8,8 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { copyVoiceMemoTranscript, getVoiceMemosList, getVoiceMemoByPath, launchVoiceMemosApp, openVoiceMemosFolder, getLatestRecordingFile } from './services/voiceMemos.js';
 import { generateFeedbackFromText, generateFeedbackFromAudio, transcribeAudioToText } from './services/gemini.js';
+import { generateFeedbackWithConfiguredProvider } from './services/textProvider.js';
+import { transcribeWithConfiguredProvider } from './services/transcriptionProvider.js';
 import { composeKnowledgeCardImageWithProvider } from './services/imageProvider.js';
 import { generateFeedbackPDF } from './services/pdfGenerator.js';
 
@@ -45,6 +47,11 @@ const MAX_PDF_IMAGE_COUNT = 5;
 const MAX_PDF_IMAGE_BYTES = 10 * 1024 * 1024;
 const MAX_PDF_TOTAL_BYTES = 20 * 1024 * 1024;
 const requestWindows = new Map();
+
+async function generateConfiguredFeedbackFromText(transcript, studentName, studentGrade, feedbackTone) {
+  const providerResult = await generateFeedbackWithConfiguredProvider(transcript, studentName, studentGrade, feedbackTone);
+  return providerResult || generateFeedbackFromText(transcript, studentName, studentGrade, feedbackTone);
+}
 
 function isAllowedOrigin(origin) {
   return !origin || ALLOWED_ORIGINS.has(origin);
@@ -173,7 +180,7 @@ app.post('/api/transcribe-uploaded-audio', upload.single('audioFile'), async (re
 
   try {
     console.log(`[Server] 处理上传音频提取纯逐字稿: ${req.file.path}`);
-    const transcript = await transcribeAudioToText(req.file.path, req.file.mimetype || 'audio/m4a');
+    const transcript = await transcribeWithConfiguredProvider(req.file.path, req.file.mimetype || 'audio/m4a');
     res.json({ success: true, transcript, filename: req.file.originalname });
   } catch (err) {
     console.error('[Server] 音频纯逐字稿转写失败:', err);
@@ -210,7 +217,7 @@ app.post('/api/transcribe-memo', async (req, res) => {
 
     console.log(`[Server] 开始提取纯逐字稿 [${filename}]:`, targetPath);
     const mimeType = targetPath.endsWith('.mp3') ? 'audio/mp3' : 'audio/m4a';
-    const transcriptText = await transcribeAudioToText(targetPath, mimeType);
+    const transcriptText = await transcribeWithConfiguredProvider(targetPath, mimeType);
 
     res.json({
       success: true,
@@ -236,7 +243,7 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
         return res.status(400).json({ success: false, message: '逐字稿文本不能为空' });
       }
       console.log(`[Server] 正在为【${studentGrade || '未指定'}】学员逐字稿生成反馈 (语气: ${feedbackTone || '严谨鼓励'})...`);
-      feedback = await generateFeedbackFromText(transcript, studentName, studentGrade, feedbackTone);
+      feedback = await generateConfiguredFeedbackFromText(transcript, studentName, studentGrade, feedbackTone);
       
     } else if (type === 'audio') {
       let targetAudioPath = null;
@@ -261,7 +268,12 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
       }
 
       console.log(`[Server] 正在为【${studentGrade || '未指定'}】学员音频生成反馈 (语气: ${feedbackTone || '严谨鼓励'}):`, targetAudioPath);
-      feedback = await generateFeedbackFromAudio(targetAudioPath, mimeType, studentName, feedbackTone);
+      if ((process.env.FEEDBACK_PROVIDER || 'gemini') === 'gemini' && (process.env.TRANSCRIPTION_PROVIDER || 'gemini') === 'gemini') {
+        feedback = await generateFeedbackFromAudio(targetAudioPath, mimeType, studentName, feedbackTone);
+      } else {
+        const transcriptText = await transcribeWithConfiguredProvider(targetAudioPath, mimeType);
+        feedback = await generateConfiguredFeedbackFromText(transcriptText, studentName, studentGrade, feedbackTone);
+      }
     }
 
     // 结合逐字稿与用户主题，调用已选海报模型生成海报 (依据 posterMode 控制)
