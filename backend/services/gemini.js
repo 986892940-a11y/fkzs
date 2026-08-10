@@ -61,10 +61,10 @@ function getSystemPrompt() {
   return '你是一个温和细致的课堂整理助手。根据提供的课堂录音或逐字稿，提取授课信息，为家长写一份清爽、不含Markdown标记、不含角标引用的纯文本课后学习反馈。';
 }
 
-function getGeminiClient(customApiKey) {
-  const apiKey = customApiKey || process.env.GEMINI_API_KEY;
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
-    throw new Error('未配置有效的 Gemini API Key。请在 backend/.env 文件中填入您的 GEMINI_API_KEY。');
+    throw new Error('未配置有效的 Gemini API Key。请在应用设置中保存您的 API Key。');
   }
   return new GoogleGenAI({ apiKey });
 }
@@ -72,8 +72,8 @@ function getGeminiClient(customApiKey) {
 /**
  * 依据逐字稿文本和学生姓名生成家长反馈
  */
-export async function generateFeedbackFromText(transcript, studentName, studentGrade, customApiKey, feedbackTone = '严谨鼓励') {
-  const ai = getGeminiClient(customApiKey);
+export async function generateFeedbackFromText(transcript, studentName, studentGrade, feedbackTone = '严谨鼓励') {
+  const ai = getGeminiClient();
   const systemInstruction = getSystemPrompt();
   
   const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
@@ -127,7 +127,7 @@ export async function generateFeedbackFromText(transcript, studentName, studentG
       lastErrorMessage = err.message;
       // 如果检测到 Key 泄露或 PERMISSION_DENIED，终止盲目重试，抛出精准提示
       if (err.message.includes('leaked') || err.message.includes('PERMISSION_DENIED') || err.message.includes('API key not valid')) {
-        throw new Error('当前 backend/.env 中的 GEMINI_API_KEY 已失效或被 Google 安全注销。请在 backend/.env 文件中更新有效 API Key。');
+        throw new Error('当前 Gemini API Key 已失效或被 Google 安全注销。请在应用设置中保存有效的 API Key。');
       }
     }
   }
@@ -142,8 +142,8 @@ export async function generateFeedbackFromText(transcript, studentName, studentG
 /**
  * 依据录音音频和学生姓名直接生成家长反馈
  */
-export async function generateFeedbackFromAudio(audioPath, mimeType, studentName, customApiKey, feedbackTone = '严谨鼓励') {
-  const ai = getGeminiClient(customApiKey);
+export async function generateFeedbackFromAudio(audioPath, mimeType, studentName, feedbackTone = '严谨鼓励') {
+  const ai = getGeminiClient();
   const systemInstruction = getSystemPrompt();
   
   const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
@@ -245,8 +245,8 @@ export async function generateFeedbackFromAudio(audioPath, mimeType, studentName
 /**
  * 仅将录音音频转化为口语逐字稿纯文本 (不进行 AI 反馈总结排版)
  */
-export async function transcribeAudioToText(audioPath, mimeType, customApiKey) {
-  const ai = getGeminiClient(customApiKey);
+export async function transcribeAudioToText(audioPath, mimeType) {
+  const ai = getGeminiClient();
   const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
 
   const safeMimeType = (mimeType && mimeType.includes('/')) 

@@ -8,7 +8,8 @@
     "start": "electron .",
     "build:frontend": "cd frontend && npm run build",
     "pack": "electron-builder --dir",
-    "dist": "npm run build:frontend && electron-builder --mac dir && electron-builder --mac dmg && xattr -cr release/mac-arm64/反馈助手.app && codesign --force --deep --sign - release/mac-arm64/反馈助手.app && xattr -r -d com.apple.quarantine release/mac-arm64/反馈助手.app || true"
+    "dist": "npm run build:frontend && electron-builder --mac dir && electron-builder --mac dmg && xattr -cr release/mac-arm64/反馈助手.app && codesign --force --deep --sign - release/mac-arm64/反馈助手.app && xattr -r -d com.apple.quarantine release/mac-arm64/反馈助手.app || true",
+    "version:release": "npm version patch --no-git-tag-version"
   },
   "dependencies": {
     "@google/genai": "^2.12.0",
@@ -46,7 +47,10 @@
       "backend/**/*",
       "docs/**/*",
       "frontend/dist/**/*",
-      "node_modules/**/*"
+      "node_modules/**/*",
+      "!**/.env",
+      "!**/.env.*",
+      "!**/*.env"
     ],
     "directories": {
       "output": "release"

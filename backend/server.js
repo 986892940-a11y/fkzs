@@ -8,7 +8,7 @@ import crypto from 'crypto';
 import { fileURLToPath } from 'url';
 import { copyVoiceMemoTranscript, getVoiceMemosList, getVoiceMemoByPath, launchVoiceMemosApp, openVoiceMemosFolder, getLatestRecordingFile } from './services/voiceMemos.js';
 import { generateFeedbackFromText, generateFeedbackFromAudio, transcribeAudioToText } from './services/gemini.js';
-import { composeKnowledgeCardImage } from './services/imageCardComposer.js';
+import { composeKnowledgeCardImageWithProvider } from './services/imageProvider.js';
 import { generateFeedbackPDF } from './services/pdfGenerator.js';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -167,14 +167,13 @@ app.post('/api/copy-memo-transcript', async (req, res) => {
 
 // 上传任意音频进行 AI 纯文本逐字稿转写
 app.post('/api/transcribe-uploaded-audio', upload.single('audioFile'), async (req, res) => {
-  const { apiKey } = req.body;
   if (!req.file) {
     return res.status(400).json({ success: false, message: '请上传音频文件' });
   }
 
   try {
     console.log(`[Server] 处理上传音频提取纯逐字稿: ${req.file.path}`);
-    const transcript = await transcribeAudioToText(req.file.path, req.file.mimetype || 'audio/m4a', apiKey);
+    const transcript = await transcribeAudioToText(req.file.path, req.file.mimetype || 'audio/m4a');
     res.json({ success: true, transcript, filename: req.file.originalname });
   } catch (err) {
     console.error('[Server] 音频纯逐字稿转写失败:', err);
@@ -188,7 +187,7 @@ app.post('/api/transcribe-uploaded-audio', upload.single('audioFile'), async (re
 
 // 抓取指定或最新音频文件，自动转化为纯文本逐字稿
 app.post('/api/transcribe-memo', async (req, res) => {
-  const { apiKey, memoPath } = req.body;
+  const { memoPath } = req.body;
   try {
     let targetMemo = null;
     let filename = '选中的音频';
@@ -211,7 +210,7 @@ app.post('/api/transcribe-memo', async (req, res) => {
 
     console.log(`[Server] 开始提取纯逐字稿 [${filename}]:`, targetPath);
     const mimeType = targetPath.endsWith('.mp3') ? 'audio/mp3' : 'audio/m4a';
-    const transcriptText = await transcribeAudioToText(targetPath, mimeType, apiKey);
+    const transcriptText = await transcribeAudioToText(targetPath, mimeType);
 
     res.json({
       success: true,
@@ -226,7 +225,7 @@ app.post('/api/transcribe-memo', async (req, res) => {
 
 // 生成图文反馈
 app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) => {
-  const { type, memoPath, transcript, apiKey, studentName, studentGrade, feedbackTone, imageStyle, posterMode } = req.body;
+  const { type, memoPath, transcript, studentName, studentGrade, feedbackTone, imageStyle, posterMode } = req.body;
   let tempFilePath = null;
 
   try {
@@ -237,7 +236,7 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
         return res.status(400).json({ success: false, message: '逐字稿文本不能为空' });
       }
       console.log(`[Server] 正在为【${studentGrade || '未指定'}】学员逐字稿生成反馈 (语气: ${feedbackTone || '严谨鼓励'})...`);
-      feedback = await generateFeedbackFromText(transcript, studentName, studentGrade, apiKey, feedbackTone);
+      feedback = await generateFeedbackFromText(transcript, studentName, studentGrade, feedbackTone);
       
     } else if (type === 'audio') {
       let targetAudioPath = null;
@@ -262,20 +261,19 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
       }
 
       console.log(`[Server] 正在为【${studentGrade || '未指定'}】学员音频生成反馈 (语气: ${feedbackTone || '严谨鼓励'}):`, targetAudioPath);
-      feedback = await generateFeedbackFromAudio(targetAudioPath, mimeType, studentName, apiKey, feedbackTone);
+      feedback = await generateFeedbackFromAudio(targetAudioPath, mimeType, studentName, feedbackTone);
     }
 
-    // 结合逐字稿与用户主题，调用 Nano Banana 2 生成海报 (依据 posterMode 控制)
+    // 结合逐字稿与用户主题，调用已选海报模型生成海报 (依据 posterMode 控制)
     let imageBase64 = null;
     let imagesBase64 = [];
     try {
       if (posterMode !== 'none') {
-        console.log(`[Server] 🍌 正在调用 Nano Banana 2 模型 (海报模式: ${posterMode || 'single'}, 主题: ${imageStyle || '宋代山水画意境'})...`);
-        const imgRes = await composeKnowledgeCardImage({
+        console.log(`[Server] 正在调用 ${process.env.IMAGE_PROVIDER === 'seedream' ? '豆包 Seedream' : 'Gemini'} 海报模型 (海报模式: ${posterMode || 'single'}, 主题: ${imageStyle || '宋代山水画意境'})...`);
+        const imgRes = await composeKnowledgeCardImageWithProvider({
           transcript: transcript || feedback,
           feedbackText: feedback,
           styleType: imageStyle || '宋代山水画意境',
-          customApiKey: apiKey,
           posterMode: posterMode || 'single'
         });
 
@@ -310,18 +308,17 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
 
 // 根据修改后的最新文本重新生成知识海报
 app.post('/api/regenerate-poster', async (req, res) => {
-  const { feedbackText, imageStyle, posterMode, apiKey } = req.body;
+  const { feedbackText, imageStyle, posterMode } = req.body;
   try {
     if (!feedbackText || !feedbackText.trim()) {
       return res.status(400).json({ success: false, message: '反馈文本不能为空' });
     }
 
-    console.log(`[Server] 🔄 正在根据修正后的最新文本重新生成 2K 知识海报... (主题: ${imageStyle || '宋代山水画意境'})`);
-    const imgRes = await composeKnowledgeCardImage({
+    console.log(`[Server] 正在使用 ${process.env.IMAGE_PROVIDER === 'seedream' ? '豆包 Seedream' : 'Gemini'} 根据修正后的最新文本重新生成 2K 知识海报... (主题: ${imageStyle || '宋代山水画意境'})`);
+    const imgRes = await composeKnowledgeCardImageWithProvider({
       transcript: feedbackText,
       feedbackText: feedbackText,
       styleType: imageStyle || '宋代山水画意境',
-      customApiKey: apiKey,
       posterMode: posterMode || 'single'
     });
 

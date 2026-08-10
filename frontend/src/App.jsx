@@ -30,6 +30,9 @@ const DEFAULT_QUICK_THEMES = [
   '水彩清爽插画'
 ];
 
+const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
+const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-4-0-250828';
+
 export default function App() {
   // 学生与业务输入
   const [studentName, setStudentName] = useState('');
@@ -46,7 +49,13 @@ export default function App() {
   const [posterMode, setPosterMode] = useState(() => localStorage.getItem('poster_mode') || 'single'); // single, multi, none
   const [audioInsertMode, setAudioInsertMode] = useState(() => localStorage.getItem('audio_insert_mode') || 'replace'); // replace, append
   const [autoFetchMemos, setAutoFetchMemos] = useState(() => localStorage.getItem('auto_fetch_memos') !== 'false');
-  const [customApiKey, setCustomApiKey] = useState(() => localStorage.getItem('gemini_api_key') || '');
+  const [apiKeyInput, setApiKeyInput] = useState('');
+  const [imageProvider, setImageProvider] = useState('gemini');
+  const [seedreamBaseUrl, setSeedreamBaseUrl] = useState(DEFAULT_SEEDREAM_BASE_URL);
+  const [seedreamModel, setSeedreamModel] = useState(DEFAULT_SEEDREAM_MODEL);
+  const [seedreamApiKeyInput, setSeedreamApiKeyInput] = useState('');
+  const [credentialStatus, setCredentialStatus] = useState({ loading: true, geminiConfigured: false, seedreamConfigured: false, secureStorageAvailable: false });
+  const [credentialNotice, setCredentialNotice] = useState('');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isEditingFeedback, setIsEditingFeedback] = useState(false);
 
@@ -93,6 +102,47 @@ export default function App() {
   }, [themeMode]);
 
   useEffect(() => {
+    let isActive = true;
+
+    const initializeCredentials = async () => {
+      const credentials = window.electronAPI?.credentials;
+      if (!credentials) {
+        if (isActive) {
+          setCredentialStatus({ loading: false, geminiConfigured: false, secureStorageAvailable: false });
+          setCredentialNotice('当前运行环境未提供系统安全存储。请使用桌面版反馈助手。');
+        }
+        return;
+      }
+
+      try {
+        const legacyApiKey = localStorage.getItem('gemini_api_key');
+        if (legacyApiKey?.trim()) {
+          await credentials.saveGeminiKey(legacyApiKey);
+          localStorage.removeItem('gemini_api_key');
+        }
+        const status = await credentials.getStatus();
+        if (isActive) {
+          setCredentialStatus({ loading: false, ...status });
+          setImageProvider(status.imageProvider || 'gemini');
+          setSeedreamBaseUrl(status.seedreamBaseUrl || DEFAULT_SEEDREAM_BASE_URL);
+          setSeedreamModel(status.seedreamModel || DEFAULT_SEEDREAM_MODEL);
+          if (legacyApiKey?.trim()) setCredentialNotice('已将旧版 API Key 转入系统安全存储。');
+        }
+      } catch (err) {
+        if (isActive) {
+          setCredentialStatus({ loading: false, geminiConfigured: false, secureStorageAvailable: false });
+          setCredentialNotice(`无法初始化系统安全存储：${err.message}`);
+        }
+      }
+    };
+
+    void initializeCredentials();
+    return () => {
+      isActive = false;
+    };
+  }, []);
+
+  useEffect(() => {
     if (autoFetchMemos) {
       fetchVoiceMemos();
     }
@@ -111,7 +161,7 @@ export default function App() {
   };
 
   // 保存设置中心配置
-  const handleSaveSettings = (e) => {
+  const handleSaveSettings = async (e) => {
     if (e) e.preventDefault();
     localStorage.setItem('app_theme', themeMode);
     localStorage.setItem('feedback_tone', feedbackTone);
@@ -123,12 +173,63 @@ export default function App() {
     localStorage.setItem('default_student_grade', studentGrade);
     localStorage.setItem('custom_quick_themes', JSON.stringify(quickThemes));
 
-    if (customApiKey.trim()) {
-      localStorage.setItem('gemini_api_key', customApiKey.trim());
-    } else {
-      localStorage.removeItem('gemini_api_key');
+    try {
+      const credentials = window.electronAPI?.credentials;
+      if (!credentials) throw new Error('当前运行环境未提供系统安全存储');
+
+      if (apiKeyInput.trim()) {
+        await window.electronAPI.credentials.saveGeminiKey(apiKeyInput);
+        setApiKeyInput('');
+        setCredentialStatus((status) => ({ ...status, loading: false, geminiConfigured: true, secureStorageAvailable: true }));
+        setCredentialNotice('Gemini API Key 已加密保存到本机系统安全存储。');
+      }
+
+      if (imageProvider === 'seedream' && !seedreamApiKeyInput.trim() && !credentialStatus.seedreamConfigured) {
+        throw new Error('首次使用豆包 Seedream 前，请填写它的 API Key。');
+      }
+
+      const status = await credentials.saveImageProvider({
+        imageProvider,
+        seedreamBaseUrl,
+        seedreamModel,
+        seedreamApiKey: seedreamApiKeyInput
+      });
+      setSeedreamApiKeyInput('');
+      setCredentialStatus((currentStatus) => ({ ...currentStatus, loading: false, ...status }));
+      setCredentialNotice(imageProvider === 'seedream'
+        ? '豆包 Seedream 已设为海报生图模型；文本反馈与录音转写仍使用 Gemini。'
+        : '已保留原有 Gemini 海报生成流程。');
+    } catch (err) {
+      setError(`保存模型设置失败：${err.message}`);
+      return;
     }
     setShowSettingsModal(false);
+  };
+
+  const handleClearSecureGeminiKey = async () => {
+    if (!window.confirm('确认删除本机安全存储中的 Gemini API Key？删除后需要重新填写才能调用 Gemini。')) return;
+    try {
+      if (!window.electronAPI?.credentials) throw new Error('当前运行环境未提供系统安全存储');
+      await window.electronAPI.credentials.clearGeminiKey();
+      setApiKeyInput('');
+      setCredentialStatus((status) => ({ ...status, loading: false, geminiConfigured: false }));
+      setCredentialNotice('已删除本机安全存储中的 Gemini API Key。');
+    } catch (err) {
+      setError(`删除 API Key 失败：${err.message}`);
+    }
+  };
+
+  const handleClearSecureSeedreamKey = async () => {
+    if (!window.confirm('确认删除本机安全存储中的豆包 Seedream API Key？删除后不能使用豆包生成海报。')) return;
+    try {
+      if (!window.electronAPI?.credentials) throw new Error('当前运行环境未提供系统安全存储');
+      const status = await window.electronAPI.credentials.clearSeedreamKey();
+      setSeedreamApiKeyInput('');
+      setCredentialStatus((currentStatus) => ({ ...currentStatus, loading: false, ...status }));
+      setCredentialNotice('已删除本机安全存储中的豆包 Seedream API Key。');
+    } catch (err) {
+      setError(`删除豆包 API Key 失败：${err.message}`);
+    }
   };
 
   // 重置恢复默认设置
@@ -141,7 +242,8 @@ export default function App() {
       setPosterMode('single');
       setAudioInsertMode('replace');
       setAutoFetchMemos(true);
-      setCustomApiKey('');
+      setApiKeyInput('');
+      setSeedreamApiKeyInput('');
       setQuickThemes(DEFAULT_QUICK_THEMES);
       localStorage.clear();
       setShowSettingsModal(false);
@@ -227,7 +329,6 @@ export default function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          apiKey: customApiKey.trim() || undefined,
           studentName: studentName.trim(),
           memoPath: selectedMemo ? selectedMemo.path : null
         })
@@ -259,9 +360,6 @@ export default function App() {
     setRecordingStatusNotice(`正在解析上传“${file.name}”并转写为文字...`);
 
     const formData = new FormData();
-    if (customApiKey.trim()) {
-      formData.append('apiKey', customApiKey.trim());
-    }
     formData.append('studentName', studentName.trim());
     formData.append('audioFile', file);
 
@@ -341,9 +439,6 @@ export default function App() {
 
     const formData = new FormData();
     formData.append('type', 'text');
-    if (customApiKey.trim()) {
-      formData.append('apiKey', customApiKey.trim());
-    }
     formData.append('studentName', studentName.trim());
     formData.append('studentGrade', studentGrade);
     formData.append('feedbackTone', feedbackTone);
@@ -415,8 +510,7 @@ export default function App() {
         body: JSON.stringify({
           feedbackText: generatedFeedback,
           imageStyle: customThemePrompt.trim() || '宋代山水画意境',
-          posterMode: posterMode,
-          apiKey: customApiKey.trim()
+          posterMode: posterMode
         })
       });
 
@@ -1009,6 +1103,61 @@ export default function App() {
                     </select>
                   </div>
 
+                  <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
+                    <div>
+                      <div className="settings-label">海报生图模型</div>
+                      <div className="settings-desc">默认 Gemini 完全保留原有知识图谱流程。切换豆包只替换海报生图，文本反馈、录音转写和 PDF 排版不变。</div>
+                    </div>
+                    <select
+                      value={imageProvider}
+                      onChange={(e) => setImageProvider(e.target.value)}
+                      className="form-select"
+                      style={{ width: '100%' }}
+                    >
+                      <option value="gemini">Gemini（默认，保持原有海报流程）</option>
+                      <option value="seedream">豆包 Seedream（仅替换海报生图）</option>
+                    </select>
+                  </div>
+
+                  {imageProvider === 'seedream' && (
+                    <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
+                      <div>
+                        <div className="settings-label">豆包 Seedream 生图设置</div>
+                        <div className="settings-desc">课后反馈文本会发送到你填写的火山方舟生图服务以绘制海报；Key 加密保存，不会显示或发送回前端。</div>
+                      </div>
+                      <input
+                        type="url"
+                        placeholder="火山方舟 Base URL"
+                        value={seedreamBaseUrl}
+                        onChange={(e) => setSeedreamBaseUrl(e.target.value)}
+                        className="form-input"
+                      />
+                      <input
+                        type="text"
+                        placeholder="模型名称"
+                        value={seedreamModel}
+                        onChange={(e) => setSeedreamModel(e.target.value)}
+                        className="form-input"
+                      />
+                      <input
+                        type="password"
+                        placeholder={credentialStatus.seedreamConfigured ? '如需替换，请输入新的豆包 API Key' : '输入豆包 Seedream API Key'}
+                        value={seedreamApiKeyInput}
+                        onChange={(e) => setSeedreamApiKeyInput(e.target.value)}
+                        className="form-input"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => void handleClearSecureSeedreamKey()}
+                        disabled={credentialStatus.loading || !credentialStatus.seedreamConfigured}
+                        className="btn-secondary"
+                        style={{ fontSize: '0.78rem', padding: '0.38rem 0.7rem' }}
+                      >
+                        删除已保存的豆包 Key
+                      </button>
+                    </div>
+                  )}
+
                   {/* 评语语气风格 */}
                   <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
                     <div>
@@ -1027,19 +1176,37 @@ export default function App() {
                     </select>
                   </div>
 
-                  {/* Gemini API Key 覆盖 */}
+                  {/* Gemini API Key */}
                   <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
                     <div>
-                      <div className="settings-label">🔑 Gemini API Key (可选覆盖)</div>
-                      <div className="settings-desc">默认使用系统后台 .env 配置，如需临时使用自己的 Key 可填入</div>
+                      <div className="settings-label">🔑 Gemini API Key</div>
+                      <div className="settings-desc">
+                        {credentialStatus.loading
+                          ? '正在检查系统安全存储…'
+                          : credentialStatus.geminiConfigured
+                            ? '已加密保存到当前系统用户的安全存储；不会显示或发送回前端。'
+                            : '尚未保存。填写后将加密保存到当前系统用户的安全存储。'}
+                      </div>
                     </div>
                     <input
                       type="password"
-                      placeholder="默认使用后台环境配置 (留空即可)"
-                      value={customApiKey}
-                      onChange={(e) => setCustomApiKey(e.target.value)}
+                      placeholder={credentialStatus.geminiConfigured ? '如需替换，请输入新的 API Key' : '输入 Gemini API Key'}
+                      value={apiKeyInput}
+                      onChange={(e) => setApiKeyInput(e.target.value)}
                       className="form-input"
                     />
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%' }}>
+                      <button
+                        type="button"
+                        onClick={() => void handleClearSecureGeminiKey()}
+                        disabled={credentialStatus.loading || !credentialStatus.geminiConfigured}
+                        className="btn-secondary"
+                        style={{ fontSize: '0.78rem', padding: '0.38rem 0.7rem' }}
+                      >
+                        删除已保存的 Key
+                      </button>
+                      {credentialNotice && <span className="settings-desc">{credentialNotice}</span>}
+                    </div>
                   </div>
                 </div>
               )}

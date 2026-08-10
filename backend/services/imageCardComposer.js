@@ -43,10 +43,10 @@ try {
   }
 } catch (e) {}
 
-function getGeminiClient(customApiKey) {
-  const apiKey = customApiKey || process.env.GEMINI_API_KEY;
+function getGeminiClient() {
+  const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey.trim() === '') {
-    throw new Error('未配置 Gemini API Key，请在 backend/.env 文件中填入有效的 GEMINI_API_KEY！');
+    throw new Error('未配置 Gemini API Key，请在应用设置中保存有效的 API Key。');
   }
   return new GoogleGenAI({ apiKey: apiKey.trim() });
 }
@@ -54,9 +54,9 @@ function getGeminiClient(customApiKey) {
 /**
  * 从逐字稿提取核心考点与逻辑模块 (增加严密去重机制)
  */
-export async function extractModulesAndKnowledgePoints(transcriptText, customApiKey) {
+export async function extractModulesAndKnowledgePoints(transcriptText) {
   try {
-    const ai = getGeminiClient(customApiKey);
+    const ai = getGeminiClient();
     const modelName = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
     const safeText = typeof transcriptText === 'string' ? transcriptText : String(transcriptText || '');
 
@@ -143,7 +143,7 @@ ${safeText.slice(0, 2500)}
 /**
  * 在线搜索视觉参考引擎
  */
-async function searchWebVisualReferences(themeTopic, customApiKey) {
+async function searchWebVisualReferences(themeTopic) {
   const rawTopic = String(themeTopic || 'Chinese Art').trim();
 
   if (rawTopic.includes('悟空') || rawTopic.includes('黑神话')) {
@@ -157,7 +157,7 @@ async function searchWebVisualReferences(themeTopic, customApiKey) {
   }
 
   try {
-    const ai = getGeminiClient(customApiKey);
+    const ai = getGeminiClient();
     const res = await ai.models.generateContent({
       model: process.env.FEEDBACK_MODEL || 'gemini-3.5-flash',
       contents: [{ text: `Create a detailed 16:9 cinematic artwork prompt for an AI image generator based on theme "${rawTopic}". Return ONLY the English prompt string.` }],
@@ -174,7 +174,7 @@ async function searchWebVisualReferences(themeTopic, customApiKey) {
 /**
  * 构建 Nano Banana 2 / Imagen 3 动态画风全图 AI 艺术有机融合 Prompt
  */
-export async function buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle, customApiKey) {
+export async function buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle) {
   const rawPoints = moduleItem.points || [];
   
   // 严密去重
@@ -197,7 +197,7 @@ export async function buildNanoBananaModulePrompt(themeTopic, moduleItem, course
   - Explanatory Text: "${i + 1}.${p.topic}: ${p.detail.slice(0, 22)}"`
   ).join('\n');
 
-  const visualRefPrompt = await searchWebVisualReferences(themeTopic, customApiKey);
+  const visualRefPrompt = await searchWebVisualReferences(themeTopic);
   const mainTitleText = `${courseTitle || '本课核心知识图谱'}——${moduleItem.moduleName}`;
 
   return `
@@ -222,9 +222,9 @@ ${pointsText}
 /**
  * 调起 Nano Banana 2 / Imagen 3 艺术生图 (精细解析 output_image.data)
  */
-export async function generateSingleModuleImage(themeTopic, moduleItem, courseTitle, customApiKey) {
-  const apiKey = customApiKey || process.env.GEMINI_API_KEY;
-  const prompt = await buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle, customApiKey);
+export async function generateSingleModuleImage(themeTopic, moduleItem, courseTitle) {
+  const apiKey = process.env.GEMINI_API_KEY;
+  const prompt = await buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle);
 
   console.log(`[ImageComposer] 🍌 正在调用 Nano Banana 2 (全图 AI 艺术融合版) 生成主题【${themeTopic}】16:9 2K 海报...`);
 
@@ -233,7 +233,7 @@ export async function generateSingleModuleImage(themeTopic, moduleItem, courseTi
 
     for (const targetModel of candidateModels) {
       try {
-        const ai = getGeminiClient(customApiKey);
+        const ai = getGeminiClient();
 
         if (ai.interactions && typeof ai.interactions.create === 'function') {
           const response = await ai.interactions.create({
@@ -384,16 +384,14 @@ function renderAtmosphericCinematicPoster(themeTopic, moduleItem, courseTitle) {
 /**
  * 主入口导出函数
  */
-export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代山水画意境', customApiKeyOpt) {
+export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代山水画意境') {
   let feedbackText = options;
   let styleType = styleTypeOpt;
-  let customApiKey = customApiKeyOpt;
   let posterMode = 'single';
 
   if (options && typeof options === 'object') {
     feedbackText = options.feedbackText || options.transcript || options.feedback || '';
     styleType = options.styleType || options.style || '宋代山水画意境';
-    customApiKey = options.customApiKey || options.apiKey;
     posterMode = options.posterMode || 'single';
   }
 
@@ -404,7 +402,7 @@ export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代�
 
   console.log(`[ImageComposer] 🍌 调起 Nano Banana 2 模块化海报引擎 (模式: ${posterMode}, 主题: "${styleType}")...`);
 
-  const extractedData = await extractModulesAndKnowledgePoints(feedbackText, customApiKey);
+  const extractedData = await extractModulesAndKnowledgePoints(feedbackText);
   let modules = extractedData.modules || [];
   const courseTitle = extractedData.courseTitle || '本课核心知识图谱';
 
@@ -417,7 +415,7 @@ export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代�
   const imagesBase64 = [];
 
   for (const moduleItem of modules) {
-    const imgBase64 = await generateSingleModuleImage(styleType, moduleItem, courseTitle, customApiKey);
+    const imgBase64 = await generateSingleModuleImage(styleType, moduleItem, courseTitle);
     if (imgBase64 && typeof imgBase64 === 'string' && imgBase64.trim().length > 0) {
       imagesBase64.push(imgBase64.trim());
     }
