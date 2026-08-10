@@ -1176,38 +1176,6 @@ export default function App() {
                     </select>
                   </div>
 
-                  {/* Gemini API Key */}
-                  <div className="settings-item" style={{ flexDirection: 'column', alignItems: 'flex-start', gap: '0.6rem' }}>
-                    <div>
-                      <div className="settings-label">🔑 Gemini API Key</div>
-                      <div className="settings-desc">
-                        {credentialStatus.loading
-                          ? '正在检查系统安全存储…'
-                          : credentialStatus.geminiConfigured
-                            ? '已加密保存到当前系统用户的安全存储；不会显示或发送回前端。'
-                            : '尚未保存。填写后将加密保存到当前系统用户的安全存储。'}
-                      </div>
-                    </div>
-                    <input
-                      type="password"
-                      placeholder={credentialStatus.geminiConfigured ? '如需替换，请输入新的 API Key' : '输入 Gemini API Key'}
-                      value={apiKeyInput}
-                      onChange={(e) => setApiKeyInput(e.target.value)}
-                      className="form-input"
-                    />
-                    <div style={{ display: 'flex', alignItems: 'center', gap: '0.6rem', width: '100%' }}>
-                      <button
-                        type="button"
-                        onClick={() => void handleClearSecureGeminiKey()}
-                        disabled={credentialStatus.loading || !credentialStatus.geminiConfigured}
-                        className="btn-secondary"
-                        style={{ fontSize: '0.78rem', padding: '0.38rem 0.7rem' }}
-                      >
-                        删除已保存的 Key
-                      </button>
-                      {credentialNotice && <span className="settings-desc">{credentialNotice}</span>}
-                    </div>
-                  </div>
                 </div>
               )}
 

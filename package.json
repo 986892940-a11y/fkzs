@@ -1,15 +1,20 @@
 {
   "name": "feedback-assistant",
-  "version": "3.0.0",
+  "version": "3.0.2",
   "description": "macOS Desktop App for post-class learning feedback",
   "main": "main.js",
   "type": "module",
   "scripts": {
     "start": "electron .",
     "build:frontend": "cd frontend && npm run build",
-    "pack": "electron-builder --dir",
+    "pack": "npm run build:frontend && electron-builder --dir && xattr -cr release/mac-arm64/反馈助手.app && codesign --force --deep --sign - release/mac-arm64/反馈助手.app",
     "dist": "npm run build:frontend && electron-builder --mac dir && electron-builder --mac dmg && xattr -cr release/mac-arm64/反馈助手.app && codesign --force --deep --sign - release/mac-arm64/反馈助手.app && xattr -r -d com.apple.quarantine release/mac-arm64/反馈助手.app || true",
-    "version:release": "npm version patch --no-git-tag-version"
+    "version:release": "npm version patch --no-git-tag-version",
+    "release:build": "node scripts/release.mjs build",
+    "release:verify": "node scripts/release.mjs verify",
+    "release:install": "node scripts/release.mjs install",
+    "release:backups": "node scripts/release.mjs backups",
+    "release:rollback": "node scripts/release.mjs rollback"
   },
   "dependencies": {
     "@google/genai": "^2.12.0",
