@@ -172,7 +172,7 @@ async function searchWebVisualReferences(themeTopic) {
 }
 
 /**
- * 构建 Nano Banana 2 / Imagen 3 动态画风全图 AI 艺术有机融合 Prompt
+ * 构建 Gemini 动态画风全图 AI 艺术有机融合 Prompt
  */
 export async function buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle) {
   const rawPoints = moduleItem.points || [];
@@ -220,16 +220,21 @@ ${pointsText}
 }
 
 /**
- * 调起 Nano Banana 2 / Imagen 3 艺术生图 (精细解析 output_image.data)
+ * 调起 Gemini 艺术生图 (精细解析 output_image.data)
  */
 export async function generateSingleModuleImage(themeTopic, moduleItem, courseTitle) {
   const apiKey = process.env.GEMINI_API_KEY;
   const prompt = await buildNanoBananaModulePrompt(themeTopic, moduleItem, courseTitle);
 
-  console.log(`[ImageComposer] 🍌 正在调用 Nano Banana 2 (全图 AI 艺术融合版) 生成主题【${themeTopic}】16:9 2K 海报...`);
+  console.log(`[ImageComposer] 正在调用 Gemini 生图模型生成主题【${themeTopic}】16:9 2K 海报...`);
 
   if (apiKey) {
-    const candidateModels = ['gemini-3.1-flash-image', 'gemini-3.1-flash-lite-image', 'imagen-3.0-generate-002'];
+    const selectedModel = process.env.IMAGE_MODEL?.trim();
+    const candidateModels = [...new Set([
+      selectedModel,
+      'gemini-3.1-flash-image',
+      'gemini-3.1-flash-lite-image'
+    ].filter((model) => model && !/^imagen-/i.test(model)))];
 
     for (const targetModel of candidateModels) {
       try {
@@ -245,13 +250,13 @@ export async function generateSingleModuleImage(themeTopic, moduleItem, courseTi
           if (response) {
             if (response.output_image && response.output_image.data) {
               console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (output_image) 生成全图 AI 艺术融合海报！`);
-              return response.output_image.data.trim();
+              return { imageBase64: response.output_image.data.trim(), imageModel: targetModel };
             }
             if (response.images && response.images[0]) {
               const b64 = response.images[0].base64 || response.images[0].bytesBase64Encoded || response.images[0].data;
               if (b64) {
                 console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (images[0]) 生成全图 AI 艺术融合海报！`);
-                return b64.trim();
+                return { imageBase64: b64.trim(), imageModel: targetModel };
               }
             }
           }
@@ -267,7 +272,7 @@ export async function generateSingleModuleImage(themeTopic, moduleItem, courseTi
           const b64 = sdkRes.generatedImages[0].image.imageBytes;
           if (b64 && typeof b64 === 'string') {
             console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (generateImages) 生成全图 AI 艺术融合海报！`);
-            return b64.trim();
+            return { imageBase64: b64.trim(), imageModel: targetModel };
           }
         }
       } catch (err) {
@@ -277,7 +282,10 @@ export async function generateSingleModuleImage(themeTopic, moduleItem, courseTi
   }
 
   // 降级场景：渲染方案 B 高质感全画框海报
-  return renderAtmosphericCinematicPoster(themeTopic, moduleItem, courseTitle);
+  return {
+    imageBase64: renderAtmosphericCinematicPoster(themeTopic, moduleItem, courseTitle),
+    imageModel: '本地 SVG 兜底图'
+  };
 }
 
 /**
@@ -373,7 +381,7 @@ function renderAtmosphericCinematicPoster(themeTopic, moduleItem, courseTitle) {
 
       ${pointsSvg}
 
-      <text x="688" y="${svgHeight - 20}" text-anchor="middle" font-family="PingFang SC, Arial Unicode MS, sans-serif" font-size="14" fill="#94a3b8">Imagen 3 / Nano Banana 2 · 全图 AI 艺术融合知识海报</text>
+      <text x="688" y="${svgHeight - 20}" text-anchor="middle" font-family="PingFang SC, Arial Unicode MS, sans-serif" font-size="14" fill="#94a3b8">本地兜底图 · 知识海报</text>
     </svg>
   `;
 
@@ -397,10 +405,10 @@ export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代�
 
   if (posterMode === 'none') {
     console.log(`[ImageComposer] ⚡ 模式为【纯文字极速模式】，跳过海报生成。`);
-    return { primaryImage: null, allImages: [] };
+    return { primaryImage: null, allImages: [], imageProvider: 'gemini', imageModel: null };
   }
 
-  console.log(`[ImageComposer] 🍌 调起 Nano Banana 2 模块化海报引擎 (模式: ${posterMode}, 主题: "${styleType}")...`);
+  console.log(`[ImageComposer] 调起 Gemini 模块化海报引擎 (模式: ${posterMode}, 主题: "${styleType}")...`);
 
   const extractedData = await extractModulesAndKnowledgePoints(feedbackText);
   let modules = extractedData.modules || [];
@@ -413,11 +421,13 @@ export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代�
   }
 
   const imagesBase64 = [];
+  let imageModel = null;
 
   for (const moduleItem of modules) {
-    const imgBase64 = await generateSingleModuleImage(styleType, moduleItem, courseTitle);
-    if (imgBase64 && typeof imgBase64 === 'string' && imgBase64.trim().length > 0) {
-      imagesBase64.push(imgBase64.trim());
+    const imageResult = await generateSingleModuleImage(styleType, moduleItem, courseTitle);
+    if (imageResult?.imageBase64 && typeof imageResult.imageBase64 === 'string' && imageResult.imageBase64.trim().length > 0) {
+      imagesBase64.push(imageResult.imageBase64.trim());
+      imageModel ||= imageResult.imageModel || null;
     }
   }
 
@@ -425,7 +435,9 @@ export async function composeKnowledgeCardImage(options, styleTypeOpt = '宋代�
 
   return {
     primaryImage,
-    allImages: imagesBase64
+    allImages: imagesBase64,
+    imageProvider: 'gemini',
+    imageModel
   };
 }
 

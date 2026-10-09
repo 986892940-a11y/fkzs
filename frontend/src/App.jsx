@@ -46,7 +46,7 @@ const DEFAULT_MODEL_CONFIGURATION = {
   transcriptionProvider: 'gemini',
   transcriptionModel: 'gemini-3.5-flash',
   imageProvider: 'gemini',
-  imageModel: 'gemini-3-pro-image-preview',
+  imageModel: 'gemini-3.1-flash-image',
   openaiBaseUrl: 'https://api.openai.com/v1',
   deepseekBaseUrl: 'https://api.deepseek.com/v1',
   kimiBaseUrl: 'https://api.moonshot.ai/v1',
@@ -58,8 +58,56 @@ const DEFAULT_MODELS_BY_TASK = {
     gemini: 'gemini-3.5-flash', openai: 'gpt-5-mini', deepseek: 'deepseek-v4-flash', kimi: 'kimi-k2.6', qwen: 'qwen-plus'
   },
   transcription: { gemini: 'gemini-3.5-flash', openai: 'gpt-4o-mini-transcribe' },
-  image: { gemini: 'gemini-3-pro-image-preview', seedream: DEFAULT_SEEDREAM_MODEL, openai: 'gpt-image-2', qwen: 'wan2.6-t2i' }
+  image: { gemini: 'gemini-3.1-flash-image', seedream: DEFAULT_SEEDREAM_MODEL, openai: 'gpt-image-2', qwen: 'wan2.6-t2i' }
 };
+
+function modelPriority(task, provider, model) {
+  const normalized = model.toLowerCase();
+  const preferred = DEFAULT_MODELS_BY_TASK[task]?.[provider];
+  if (model === preferred) return 0;
+  if (task === 'transcription' && provider === 'openai' && /gpt-4o.*transcribe/.test(normalized)) return 1;
+  if (task === 'transcription' && provider === 'gemini' && /^gemini-(3\.6|3\.5|3\.1|2\.5)-(flash|pro)/.test(normalized)) return 1;
+  if (task === 'feedback' && /(^gpt-5|deepseek-v4|kimi-k|qwen-(plus|max)|gemini-(3\.6|3\.5|3\.1|2\.5))/.test(normalized)) return 1;
+  if (task === 'image' && /(gpt-image|flash-image|seedream|wan2\.[56]|wanx2)/.test(normalized)) return 1;
+  if (/-latest$/.test(normalized)) return 2;
+  if (normalized.includes('preview')) return 4;
+  return 3;
+}
+
+function ModelPicker({ task, provider, selectedModel, models, onChange }) {
+  const uniqueModels = [...new Set(models)];
+  const recommended = [...uniqueModels]
+    .sort((left, right) => modelPriority(task, provider, left) - modelPriority(task, provider, right) || left.localeCompare(right))
+    .slice(0, 8);
+  if (selectedModel && !recommended.includes(selectedModel)) recommended.unshift(selectedModel);
+  const listId = `models-${task}-${provider}`;
+
+  return (
+    <div style={{ display: 'flex', flexDirection: 'column', gap: '0.35rem', marginTop: '0.35rem' }}>
+      <select value={selectedModel} onChange={(event) => onChange(event.target.value)} className="form-select" style={{ width: '100%' }}>
+        {recommended.map((model) => <option key={model} value={model}>{model}</option>)}
+      </select>
+      {uniqueModels.length > recommended.length && (
+        <details>
+          <summary className="settings-desc" style={{ cursor: 'pointer' }}>搜索其余 {uniqueModels.length - recommended.length} 个已检测模型</summary>
+          <input
+            type="search"
+            list={listId}
+            className="form-input"
+            style={{ marginTop: '0.4rem' }}
+            placeholder="输入模型名筛选后选择"
+            onChange={(event) => {
+              if (uniqueModels.includes(event.target.value)) onChange(event.target.value);
+            }}
+          />
+          <datalist id={listId}>
+            {uniqueModels.filter((model) => !recommended.includes(model)).map((model) => <option key={model} value={model} />)}
+          </datalist>
+        </details>
+      )}
+    </div>
+  );
+}
 
 export default function App() {
   // 学生与业务输入
@@ -81,11 +129,18 @@ export default function App() {
   const [credentialNotice, setCredentialNotice] = useState('');
   const [modelConfiguration, setModelConfiguration] = useState(DEFAULT_MODEL_CONFIGURATION);
   const [providerApiKeyInputs, setProviderApiKeyInputs] = useState({});
-  const [providerModels, setProviderModels] = useState({});
+  const [providerModels, setProviderModels] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem('provider_model_catalogs_v2') || '{}');
+    } catch {
+      return {};
+    }
+  });
   const [testingProvider, setTestingProvider] = useState('');
   const [providerTestNotice, setProviderTestNotice] = useState('');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [isEditingFeedback, setIsEditingFeedback] = useState(false);
+  const [lastImageGeneration, setLastImageGeneration] = useState({ provider: '', model: '' });
 
   // 查找与批量替换错别字状态
   const [findText, setFindText] = useState('');
@@ -236,11 +291,14 @@ export default function App() {
     const available = providerModels[provider] || [];
     const filtered = available.filter((entry) => {
       if (!entry.capabilities?.[capability]) return false;
+      if (capability === 'image' && /^imagen-/i.test(entry.id)) return false;
       if (provider === 'qwen' && capability === 'image') return /^(wan|wanx)/i.test(entry.id);
       return true;
     });
     const models = filtered.length ? filtered.map((entry) => entry.id) : [];
-    if (selectedModel && !models.includes(selectedModel)) models.unshift(selectedModel);
+    if (selectedModel && !(capability === 'image' && /^imagen-/i.test(selectedModel)) && !models.includes(selectedModel)) {
+      models.unshift(selectedModel);
+    }
     return models;
   };
 
@@ -255,7 +313,11 @@ export default function App() {
         apiKey: providerApiKeyInputs[provider] || '',
         config: modelConfiguration
       });
-      setProviderModels((current) => ({ ...current, [provider]: result.models }));
+      setProviderModels((current) => {
+        const next = { ...current, [provider]: result.models };
+        localStorage.setItem('provider_model_catalogs_v2', JSON.stringify(next));
+        return next;
+      });
       setProviderTestNotice(`${PROVIDER_LABELS[provider]} 连接成功，已获取 ${result.models.length} 个可用模型。`);
     } catch (err) {
       setProviderTestNotice(`${PROVIDER_LABELS[provider]} 连接失败：${err.message}`);
@@ -270,6 +332,12 @@ export default function App() {
       const status = await window.electronAPI.credentials.clearProviderKey(provider);
       setCredentialStatus((currentStatus) => ({ ...currentStatus, loading: false, ...status }));
       setProviderApiKeyInputs((current) => ({ ...current, [provider]: '' }));
+      setProviderModels((current) => {
+        const next = { ...current };
+        delete next[provider];
+        localStorage.setItem('provider_model_catalogs_v2', JSON.stringify(next));
+        return next;
+      });
       setCredentialNotice(`已删除本机保存的 ${PROVIDER_LABELS[provider]} API Key。`);
     } catch (err) {
       setError(`删除 API Key 失败：${err.message}`);
@@ -480,6 +548,7 @@ export default function App() {
     setGeneratedFeedback('');
     setKnowledgeImageBase64('');
     setKnowledgeImagesBase64([]);
+    setLastImageGeneration({ provider: '', model: '' });
 
     const formData = new FormData();
     formData.append('type', 'text');
@@ -499,6 +568,7 @@ export default function App() {
       const data = await response.json();
       if (data.success) {
         setGeneratedFeedback(data.feedback);
+        setLastImageGeneration({ provider: data.imageProvider || '', model: data.imageModel || '' });
         if (data.imagesBase64 && Array.isArray(data.imagesBase64) && data.imagesBase64.length > 0) {
           setKnowledgeImagesBase64(data.imagesBase64);
           setKnowledgeImageBase64(data.imagesBase64[0]);
@@ -562,6 +632,7 @@ export default function App() {
       if (data.success && data.imagesBase64 && data.imagesBase64.length > 0) {
         setKnowledgeImagesBase64(data.imagesBase64);
         setKnowledgeImageBase64(data.imagesBase64[0]);
+        setLastImageGeneration({ provider: data.imageProvider || '', model: data.imageModel || '' });
         setReplaceNotice('✨ 海报已成功更新为您修正后的最新文字！');
         setTimeout(() => setReplaceNotice(''), 3500);
       } else {
@@ -892,6 +963,7 @@ export default function App() {
                 <div style={{ fontSize: '0.88rem', color: 'var(--primary)', fontWeight: '600', marginBottom: '0.75rem', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '0.5rem' }}>
                   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2"><rect x="3" y="3" width="18" height="18" rx="2" ry="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
                   本节课知识图谱 {knowledgeImagesBase64.length > 1 ? `(模块 ${imgIdx + 1})` : ''}
+                  {lastImageGeneration.model ? ` · ${PROVIDER_LABELS[lastImageGeneration.provider] || lastImageGeneration.provider} / ${lastImageGeneration.model}` : ''}
                 </div>
                 <img
                   src={`data:image/jpeg;base64,${imgBase64}`}
@@ -1195,27 +1267,39 @@ export default function App() {
                       <select value={modelConfiguration.feedbackProvider} onChange={(e) => selectTaskProvider('feedback', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
                         <option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="kimi">Kimi</option><option value="qwen">通义千问</option>
                       </select>
-                      <select value={modelConfiguration.feedbackModel} onChange={(e) => updateModelConfiguration('feedbackModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
-                        {getTaskModels(modelConfiguration.feedbackProvider, 'text', modelConfiguration.feedbackModel).map((model) => <option key={model} value={model}>{model}</option>)}
-                      </select>
+                      <ModelPicker
+                        task="feedback"
+                        provider={modelConfiguration.feedbackProvider}
+                        selectedModel={modelConfiguration.feedbackModel}
+                        models={getTaskModels(modelConfiguration.feedbackProvider, 'text', modelConfiguration.feedbackModel)}
+                        onChange={(model) => updateModelConfiguration('feedbackModel', model)}
+                      />
                     </label>
                     <label style={{ width: '100%' }}>
                       <div className="settings-desc">音频转写</div>
                       <select value={modelConfiguration.transcriptionProvider} onChange={(e) => selectTaskProvider('transcription', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
                         <option value="gemini">Gemini</option><option value="openai">OpenAI</option>
                       </select>
-                      <select value={modelConfiguration.transcriptionModel} onChange={(e) => updateModelConfiguration('transcriptionModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
-                        {getTaskModels(modelConfiguration.transcriptionProvider, 'transcription', modelConfiguration.transcriptionModel).map((model) => <option key={model} value={model}>{model}</option>)}
-                      </select>
+                      <ModelPicker
+                        task="transcription"
+                        provider={modelConfiguration.transcriptionProvider}
+                        selectedModel={modelConfiguration.transcriptionModel}
+                        models={getTaskModels(modelConfiguration.transcriptionProvider, 'transcription', modelConfiguration.transcriptionModel)}
+                        onChange={(model) => updateModelConfiguration('transcriptionModel', model)}
+                      />
                     </label>
                     <label style={{ width: '100%' }}>
                       <div className="settings-desc">知识图谱海报</div>
                       <select value={modelConfiguration.imageProvider} onChange={(e) => selectTaskProvider('image', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
                         <option value="gemini">Gemini</option><option value="seedream">豆包 Seedream</option><option value="openai">OpenAI</option><option value="qwen">通义千问</option>
                       </select>
-                      <select value={modelConfiguration.imageModel} onChange={(e) => updateModelConfiguration('imageModel', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.35rem' }}>
-                        {getTaskModels(modelConfiguration.imageProvider, 'image', modelConfiguration.imageModel).map((model) => <option key={model} value={model}>{model}</option>)}
-                      </select>
+                      <ModelPicker
+                        task="image"
+                        provider={modelConfiguration.imageProvider}
+                        selectedModel={modelConfiguration.imageModel}
+                        models={getTaskModels(modelConfiguration.imageProvider, 'image', modelConfiguration.imageModel)}
+                        onChange={(model) => updateModelConfiguration('imageModel', model)}
+                      />
                     </label>
                   </div>
 

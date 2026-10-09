@@ -279,6 +279,8 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
     // 结合逐字稿与用户主题，调用已选海报模型生成海报 (依据 posterMode 控制)
     let imageBase64 = null;
     let imagesBase64 = [];
+    let imageProvider = null;
+    let imageModel = null;
     try {
       if (posterMode !== 'none') {
         console.log(`[Server] 正在调用 ${process.env.IMAGE_PROVIDER === 'seedream' ? '豆包 Seedream' : 'Gemini'} 海报模型 (海报模式: ${posterMode || 'single'}, 主题: ${imageStyle || '宋代山水画意境'})...`);
@@ -292,6 +294,8 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
         if (imgRes && typeof imgRes === 'object') {
           imageBase64 = imgRes.primaryImage || null;
           imagesBase64 = Array.isArray(imgRes.allImages) ? imgRes.allImages : (imageBase64 ? [imageBase64] : []);
+          imageProvider = imgRes.imageProvider || null;
+          imageModel = imgRes.imageModel || null;
         } else if (typeof imgRes === 'string') {
           imageBase64 = imgRes;
           imagesBase64 = [imgRes];
@@ -305,7 +309,9 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
       success: true,
       feedback,
       imageBase64,
-      imagesBase64
+      imagesBase64,
+      imageProvider,
+      imageModel
     });
 
   } catch (err) {
@@ -336,10 +342,14 @@ app.post('/api/regenerate-poster', async (req, res) => {
 
     let imageBase64 = null;
     let imagesBase64 = [];
+    let imageProvider = null;
+    let imageModel = null;
 
     if (imgRes && typeof imgRes === 'object') {
       imageBase64 = imgRes.primaryImage || null;
       imagesBase64 = Array.isArray(imgRes.allImages) ? imgRes.allImages : (imageBase64 ? [imageBase64] : []);
+      imageProvider = imgRes.imageProvider || null;
+      imageModel = imgRes.imageModel || null;
     } else if (typeof imgRes === 'string') {
       imageBase64 = imgRes;
       imagesBase64 = [imgRes];
@@ -348,7 +358,9 @@ app.post('/api/regenerate-poster', async (req, res) => {
     res.json({
       success: true,
       imageBase64,
-      imagesBase64
+      imagesBase64,
+      imageProvider,
+      imageModel
     });
   } catch (err) {
     console.error('[Server] 重新绘制海报异常:', err);

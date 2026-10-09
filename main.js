@@ -40,7 +40,7 @@ const PROVIDER_DEFAULTS = {
   transcriptionProvider: 'gemini',
   transcriptionModel: 'gemini-3.5-flash',
   imageProvider: 'gemini',
-  imageModel: 'gemini-3-pro-image-preview',
+  imageModel: 'gemini-3.1-flash-image',
   openaiBaseUrl: 'https://api.openai.com/v1',
   deepseekBaseUrl: 'https://api.deepseek.com/v1',
   kimiBaseUrl: 'https://api.moonshot.ai/v1',
@@ -86,6 +86,22 @@ function normalizeModelName(value, fallback) {
   return model;
 }
 
+function defaultImageModelForProvider(provider) {
+  if (provider === 'seedream') return DEFAULT_SEEDREAM_MODEL;
+  if (provider === 'openai') return 'gpt-image-2';
+  if (provider === 'qwen') return 'wan2.6-t2i';
+  return PROVIDER_DEFAULTS.imageModel;
+}
+
+function normalizeImageModelName(provider, value) {
+  const fallback = defaultImageModelForProvider(provider);
+  const model = normalizeModelName(value, fallback);
+  if (/^imagen-/i.test(model)) return fallback;
+  if (provider === 'gemini' && /^doubao-seedream-/i.test(model)) return fallback;
+  if (provider === 'seedream' && !/^doubao-seedream-/i.test(model)) return fallback;
+  return model;
+}
+
 function normalizeOfficialBaseUrl(value, fallback, allowedHosts, label) {
   const rawUrl = typeof value === 'string' && value.trim() ? value.trim() : fallback;
   let parsedUrl;
@@ -126,7 +142,7 @@ function normalizeModelConfiguration(input = {}) {
     transcriptionProvider,
     transcriptionModel: normalizeModelName(raw.transcriptionModel, PROVIDER_DEFAULTS.transcriptionModel),
     imageProvider,
-    imageModel: normalizeModelName(raw.imageModel, PROVIDER_DEFAULTS.imageModel),
+    imageModel: normalizeImageModelName(imageProvider, raw.imageModel),
     openaiBaseUrl: normalizeOfficialBaseUrl(raw.openaiBaseUrl, PROVIDER_DEFAULTS.openaiBaseUrl, ['api.openai.com'], 'OpenAI'),
     deepseekBaseUrl: normalizeOfficialBaseUrl(raw.deepseekBaseUrl, PROVIDER_DEFAULTS.deepseekBaseUrl, ['api.deepseek.com'], 'DeepSeek'),
     kimiBaseUrl: normalizeOfficialBaseUrl(raw.kimiBaseUrl, PROVIDER_DEFAULTS.kimiBaseUrl, ['api.moonshot.ai', 'api.moonshot.cn'], 'Kimi'),
@@ -353,7 +369,9 @@ async function loadModelConfiguration() {
     feedbackModel: process.env.FEEDBACK_MODEL,
     transcriptionModel: process.env.TRANSCRIPTION_MODEL,
     imageProvider: store.imageProvider || process.env.IMAGE_PROVIDER,
-    imageModel: store.seedreamModel || process.env.SEEDREAM_MODEL,
+    imageModel: store.imageProvider === 'seedream'
+      ? (store.seedreamModel || process.env.SEEDREAM_MODEL)
+      : (store.imageModel || process.env.IMAGE_MODEL),
     seedreamBaseUrl: store.seedreamBaseUrl || process.env.SEEDREAM_BASE_URL
   };
   const storedConfig = store.modelConfiguration && typeof store.modelConfiguration === 'object'
@@ -465,16 +483,30 @@ async function requestProviderModels({ provider: providerValue, apiKey: submitte
 
   const rawModels = Array.isArray(payload?.data) ? payload.data : Array.isArray(payload?.models) ? payload.models : [];
   const models = rawModels
-    .map((entry) => typeof entry === 'string' ? entry : entry?.id || entry?.name?.replace(/^models\//, ''))
-    .filter((model) => typeof model === 'string' && model)
-    .map((id) => ({ id, capabilities: classifyModelCapabilities(id) }))
+    .map((entry) => ({
+      id: typeof entry === 'string' ? entry : entry?.id || entry?.name?.replace(/^models\//, ''),
+      source: typeof entry === 'object' && entry ? entry : {}
+    }))
+    .filter(({ id }) => typeof id === 'string' && id)
+    .map(({ id, source }) => ({ id, capabilities: classifyModelCapabilities(provider, id, source) }))
     .sort((left, right) => left.id.localeCompare(right.id));
   if (!models.length) throw new Error(`${provider} 未返回可选择的模型列表`);
   return { provider, models };
 }
 
-function classifyModelCapabilities(modelName) {
+function classifyModelCapabilities(provider, modelName, metadata = {}) {
   const model = modelName.toLowerCase();
+  if (provider === 'gemini') {
+    const methods = metadata.supportedGenerationMethods || metadata.supported_actions || metadata.supportedActions || [];
+    const supportsGenerateContent = methods.includes('generateContent');
+    const specialistModel = /(antigravity|aqa|deep-research|computer-use|robotics|gemma|lyria|veo|tts|live|realtime)/.test(model);
+    const image = /(image|imagen|nano-banana)/.test(model);
+    return {
+      image,
+      transcription: supportsGenerateContent && /^gemini-/.test(model) && !specialistModel && !image,
+      text: supportsGenerateContent && !specialistModel && !image
+    };
+  }
   return {
     image: /(image|imagen|dall-e|seedream|wanx|wan[0-9])/.test(model),
     transcription: /(transcribe|whisper|asr)/.test(model),

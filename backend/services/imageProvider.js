@@ -195,7 +195,7 @@ export async function composeKnowledgeCardImageWithProvider(options) {
 
   const posterMode = options?.posterMode || 'single';
   if (posterMode === 'none') {
-    return { primaryImage: null, allImages: [] };
+    return { primaryImage: null, allImages: [], imageProvider: provider, imageModel: null };
   }
 
   const imageCount = posterMode === 'multi' ? 2 : 1;
@@ -213,5 +213,10 @@ export async function composeKnowledgeCardImageWithProvider(options) {
     }
   }
 
-  return { primaryImage: allImages[0] || null, allImages };
+  return {
+    primaryImage: allImages[0] || null,
+    allImages,
+    imageProvider: provider,
+    imageModel: process.env.IMAGE_MODEL || null
+  };
 }

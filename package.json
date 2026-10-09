@@ -1,6 +1,6 @@
 {
   "name": "feedback-assistant",
-  "version": "3.0.3",
+  "version": "3.0.8",
   "description": "macOS Desktop App for post-class learning feedback",
   "main": "main.js",
   "type": "module",
