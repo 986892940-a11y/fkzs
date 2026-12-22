@@ -61,6 +61,31 @@ function getSystemPrompt() {
   return '你是一个温和细致的课堂整理助手。根据提供的课堂录音或逐字稿，提取授课信息，为家长写一份清爽、不含Markdown标记、不含角标引用的纯文本课后学习反馈。';
 }
 
+const DEFAULT_GEMINI_FEEDBACK_MODEL = 'gemini-4-neon';
+const DEFAULT_GEMINI_TRANSCRIPTION_MODEL = 'gemini-transcribe-1';
+
+function isGeminiTextModel(modelName) {
+  const m = String(modelName || '').trim();
+  return /^gemini-/i.test(m) && !/(image|nano-banana|transcribe|argon|tts|live|embedding|robotics|computer-use)/i.test(m);
+}
+
+function isGeminiTranscriptionModel(modelName) {
+  const m = String(modelName || '').trim();
+  return /^gemini-/i.test(m) && !/(image|nano-banana|argon|tts|live|embedding|robotics|computer-use)/i.test(m);
+}
+
+function getGeminiFeedbackCandidateModels() {
+  const configured = process.env.FEEDBACK_MODEL?.trim();
+  const primary = isGeminiTextModel(configured) ? configured : DEFAULT_GEMINI_FEEDBACK_MODEL;
+  return [...new Set([primary, DEFAULT_GEMINI_FEEDBACK_MODEL, 'gemini-4-helium', 'gemini-3.8-flash', 'gemini-flash-latest'])];
+}
+
+function getGeminiTranscriptionCandidateModels() {
+  const configured = process.env.TRANSCRIPTION_MODEL?.trim();
+  const primary = isGeminiTranscriptionModel(configured) ? configured : DEFAULT_GEMINI_TRANSCRIPTION_MODEL;
+  return [...new Set([primary, DEFAULT_GEMINI_TRANSCRIPTION_MODEL, 'gemini-3.5-transcribe', 'gemini-4-helium', 'gemini-3.8-flash'])];
+}
+
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey === 'YOUR_GEMINI_API_KEY_HERE') {
@@ -75,8 +100,9 @@ function getGeminiClient() {
 export async function generateFeedbackFromText(transcript, studentName, studentGrade, feedbackTone = '严谨鼓励') {
   const ai = getGeminiClient();
   const systemInstruction = getSystemPrompt();
-  
-  const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
+
+  const candidateModels = getGeminiFeedbackCandidateModels();
+  const primaryModel = candidateModels[0];
 
   let tonePromptInstruction = '';
   if (feedbackTone === '温和亲切') {
@@ -102,7 +128,6 @@ export async function generateFeedbackFromText(transcript, studentName, studentG
 
   console.log(`[Gemini] 开始生成文本反馈。使用模型: ${primaryModel}, 语气风格: ${feedbackTone}, 学生姓名: ${studentName || '未指定'}`);
 
-  const candidateModels = [primaryModel, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
   let responseText = null;
   let lastErrorMessage = '';
 
@@ -145,8 +170,8 @@ export async function generateFeedbackFromText(transcript, studentName, studentG
 export async function generateFeedbackFromAudio(audioPath, mimeType, studentName, feedbackTone = '严谨鼓励') {
   const ai = getGeminiClient();
   const systemInstruction = getSystemPrompt();
-  
-  const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
+
+  const candidateModels = getGeminiFeedbackCandidateModels();
 
   const safeMimeType = (mimeType && mimeType.includes('/')) 
     ? mimeType 
@@ -164,7 +189,7 @@ export async function generateFeedbackFromAudio(audioPath, mimeType, studentName
     });
   } catch (uploadErr) {
     if (uploadErr.message.includes('leaked') || uploadErr.message.includes('PERMISSION_DENIED') || uploadErr.message.includes('API key not valid')) {
-      throw new Error('当前 Gemini API Key 已失效或被 Google 注销（提示: API key was reported as leaked）。请在右上角点击“修改”配置新的 API Key。');
+      throw new Error('当前 Gemini API Key 已失效或被 Google 注销。请在应用设置中配置新的 API Key。');
     }
     throw uploadErr;
   }
@@ -191,7 +216,6 @@ export async function generateFeedbackFromAudio(audioPath, mimeType, studentName
     promptText += tonePromptInstruction;
     promptText += '请严格根据系统提示词中的排版格式、教研原则，生成对应的家长课后学习反馈。';
 
-    const candidateModels = [primaryModel, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
     let responseText = null;
 
     const audioContentPart = {
@@ -247,7 +271,7 @@ export async function generateFeedbackFromAudio(audioPath, mimeType, studentName
  */
 export async function transcribeAudioToText(audioPath, mimeType) {
   const ai = getGeminiClient();
-  const primaryModel = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
+  const candidateModels = getGeminiTranscriptionCandidateModels();
 
   const safeMimeType = (mimeType && mimeType.includes('/')) 
     ? mimeType 
@@ -277,7 +301,6 @@ export async function transcribeAudioToText(audioPath, mimeType) {
 
     const promptText = "请听这段课堂实录音频，将其中的所有口语讲话、老师讲解与师生交流内容，原汁原味地转写为纯文本逐字稿。请直接输出文字内容本身，绝对不要包含‘课堂记录：’、‘课堂回顾：’或任何总结报告标题。";
 
-    const candidateModels = [primaryModel, 'gemini-3-flash-preview', 'gemini-3.1-flash-lite', 'gemini-flash-latest'];
     let responseText = null;
 
     const audioContentPart = {
@@ -288,26 +311,53 @@ export async function transcribeAudioToText(audioPath, mimeType) {
     };
 
     for (const modelName of candidateModels) {
+      const isDedicatedTranscribe = /transcribe/i.test(modelName);
       try {
         console.log(`[Gemini] 正在调用模型 ${modelName} 提取纯口语逐字稿...`);
-        const response = await ai.models.generateContent({
-          model: modelName,
-          contents: [
-            audioContentPart,
-            { text: promptText }
-          ],
-          config: {
-            systemInstruction: sttSystemInstruction,
-            temperature: 0.2,
-          }
-        });
+        const requestPayload = isDedicatedTranscribe
+          ? {
+              model: modelName,
+              contents: [audioContentPart]
+            }
+          : {
+              model: modelName,
+              contents: [audioContentPart, { text: promptText }],
+              config: {
+                systemInstruction: sttSystemInstruction,
+                temperature: 0.2
+              }
+            };
+        const response = await ai.models.generateContent(requestPayload);
 
-        if (response && response.text) {
+        if (response && response.text && response.text.trim()) {
           responseText = response.text;
+          console.log(`[Gemini] 模型 ${modelName} 纯口语逐字稿转写成功！`);
           break;
         }
       } catch (err) {
-        console.warn(`[Gemini] 模型 ${modelName} 纯口语逐字稿提取尝试失败: ${err.message}`);
+        console.warn(`[Gemini] 模型 ${modelName} generateContent 转写尝试失败: ${err.message}`);
+        if (isDedicatedTranscribe && ai.interactions && typeof ai.interactions.create === 'function') {
+          try {
+            const interactionRes = await ai.interactions.create({
+              model: modelName,
+              input: [
+                {
+                  type: 'audio',
+                  uri: fileUpload.uri,
+                  mime_type: finalMimeType
+                }
+              ]
+            });
+            const outputText = interactionRes?.output_text || interactionRes?.outputs?.find((item) => typeof item?.text === 'string')?.text;
+            if (outputText && outputText.trim()) {
+              responseText = outputText;
+              console.log(`[Gemini] 模型 ${modelName} (Interactions API) 纯口语逐字稿转写成功！`);
+              break;
+            }
+          } catch (interactionErr) {
+            console.warn(`[Gemini] 模型 ${modelName} Interactions API 转写尝试失败: ${interactionErr.message}`);
+          }
+        }
       }
     }
 

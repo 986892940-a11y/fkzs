@@ -43,6 +43,18 @@ try {
   }
 } catch (e) {}
 
+const DEFAULT_GEMINI_IMAGE_MODEL = 'gemini-nano-banana-3';
+const DEFAULT_GEMINI_HELPER_TEXT_MODEL = 'gemini-4-helium';
+
+function getGeminiHelperTextModels() {
+  const feedbackProvider = process.env.FEEDBACK_PROVIDER || 'gemini';
+  const configured = feedbackProvider === 'gemini' ? process.env.FEEDBACK_MODEL?.trim() : '';
+  const validConfigured = configured && /^gemini-/i.test(configured) && !/(image|nano-banana|transcribe|argon|tts|live)/i.test(configured)
+    ? configured
+    : '';
+  return [...new Set([validConfigured, DEFAULT_GEMINI_HELPER_TEXT_MODEL, 'gemini-3.8-flash', 'gemini-flash-latest'].filter(Boolean))];
+}
+
 function getGeminiClient() {
   const apiKey = process.env.GEMINI_API_KEY;
   if (!apiKey || apiKey.trim() === '') {
@@ -57,7 +69,7 @@ function getGeminiClient() {
 export async function extractModulesAndKnowledgePoints(transcriptText) {
   try {
     const ai = getGeminiClient();
-    const modelName = process.env.FEEDBACK_MODEL || 'gemini-3.5-flash';
+    const helperModels = getGeminiHelperTextModels();
     const safeText = typeof transcriptText === 'string' ? transcriptText : String(transcriptText || '');
 
     const prompt = `
@@ -93,11 +105,19 @@ export async function extractModulesAndKnowledgePoints(transcriptText) {
 ${safeText.slice(0, 2500)}
     `;
 
-    const res = await ai.models.generateContent({
-      model: modelName,
-      contents: [{ text: prompt }],
-      config: { temperature: 0.1 }
-    });
+    let res = null;
+    for (const modelName of helperModels) {
+      try {
+        res = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ text: prompt }],
+          config: { temperature: 0.1 }
+        });
+        if (res && res.text) break;
+      } catch (helperErr) {
+        console.warn(`[ImageComposer] 辅助提取模型 ${modelName} 失败: ${helperErr.message}`);
+      }
+    }
 
     if (res && res.text) {
       const cleanJson = res.text.replace(/```json/gi, '').replace(/```/g, '').trim();
@@ -158,13 +178,19 @@ async function searchWebVisualReferences(themeTopic) {
 
   try {
     const ai = getGeminiClient();
-    const res = await ai.models.generateContent({
-      model: process.env.FEEDBACK_MODEL || 'gemini-3.5-flash',
-      contents: [{ text: `Create a detailed 16:9 cinematic artwork prompt for an AI image generator based on theme "${rawTopic}". Return ONLY the English prompt string.` }],
-      config: { temperature: 0.3 }
-    });
-    if (res && res.text && res.text.trim()) {
-      return res.text.trim();
+    for (const modelName of getGeminiHelperTextModels()) {
+      try {
+        const res = await ai.models.generateContent({
+          model: modelName,
+          contents: [{ text: `Create a detailed 16:9 cinematic artwork prompt for an AI image generator based on theme "${rawTopic}". Return ONLY the English prompt string.` }],
+          config: { temperature: 0.3 }
+        });
+        if (res && res.text && res.text.trim()) {
+          return res.text.trim();
+        }
+      } catch (helperErr) {
+        console.warn(`[ImageComposer] 视觉参考模型 ${modelName} 失败: ${helperErr.message}`);
+      }
     }
   } catch (e) {}
 
@@ -232,48 +258,55 @@ export async function generateSingleModuleImage(themeTopic, moduleItem, courseTi
     const selectedModel = process.env.IMAGE_MODEL?.trim();
     const candidateModels = [...new Set([
       selectedModel,
-      'gemini-3.1-flash-image',
-      'gemini-3.1-flash-lite-image'
-    ].filter((model) => model && !/^imagen-/i.test(model)))];
+      DEFAULT_GEMINI_IMAGE_MODEL,
+      'gemini-nano-banana-2.1',
+      'gemini-3.1-flash-image'
+    ].filter((model) => model && /^gemini-/i.test(model) && /(nano-banana|image)/i.test(model) && !/^imagen-/i.test(model)))];
 
     for (const targetModel of candidateModels) {
       try {
         const ai = getGeminiClient();
 
         if (ai.interactions && typeof ai.interactions.create === 'function') {
-          const response = await ai.interactions.create({
-            model: targetModel,
-            input: prompt,
-            response_format: { type: 'image', aspect_ratio: '16:9', image_size: '2K' }
-          });
+          try {
+            const response = await ai.interactions.create({
+              model: targetModel,
+              input: prompt,
+              response_format: { type: 'image', aspect_ratio: '16:9', image_size: '2K' }
+            });
 
-          if (response) {
-            if (response.output_image && response.output_image.data) {
-              console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (output_image) 生成全图 AI 艺术融合海报！`);
-              return { imageBase64: response.output_image.data.trim(), imageModel: targetModel };
-            }
-            if (response.images && response.images[0]) {
-              const b64 = response.images[0].base64 || response.images[0].bytesBase64Encoded || response.images[0].data;
-              if (b64) {
-                console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (images[0]) 生成全图 AI 艺术融合海报！`);
-                return { imageBase64: b64.trim(), imageModel: targetModel };
+            if (response) {
+              if (response.output_image && response.output_image.data) {
+                console.log(`[ImageComposer] 成功通过 ${targetModel} (output_image) 生成全图 AI 艺术融合海报！`);
+                return { imageBase64: response.output_image.data.trim(), imageModel: targetModel };
+              }
+              if (response.images && response.images[0]) {
+                const b64 = response.images[0].base64 || response.images[0].bytesBase64Encoded || response.images[0].data;
+                if (b64) {
+                  console.log(`[ImageComposer] 成功通过 ${targetModel} (images[0]) 生成全图 AI 艺术融合海报！`);
+                  return { imageBase64: b64.trim(), imageModel: targetModel };
+                }
               }
             }
+          } catch (interactionErr) {
+            console.warn(`[ImageComposer] 模型 ${targetModel} Interactions 生图失败，尝试 generateContent: ${interactionErr.message}`);
           }
         }
 
-        const sdkRes = await ai.models.generateImages({
+        const contentRes = await ai.models.generateContent({
           model: targetModel,
-          prompt: prompt,
-          config: { numberOfImages: 1, outputMimeType: 'image/jpeg', aspectRatio: '16:9' }
+          contents: [{ text: prompt }],
+          config: {
+            responseModalities: ['IMAGE'],
+            imageConfig: { aspectRatio: '16:9' }
+          }
         });
 
-        if (sdkRes && sdkRes.generatedImages && sdkRes.generatedImages[0] && sdkRes.generatedImages[0].image) {
-          const b64 = sdkRes.generatedImages[0].image.imageBytes;
-          if (b64 && typeof b64 === 'string') {
-            console.log(`[ImageComposer] 🎉 成功通过 ${targetModel} (generateImages) 生成全图 AI 艺术融合海报！`);
-            return { imageBase64: b64.trim(), imageModel: targetModel };
-          }
+        const parts = contentRes?.candidates?.[0]?.content?.parts || [];
+        const imagePart = parts.find((part) => part?.inlineData?.data);
+        if (imagePart?.inlineData?.data) {
+          console.log(`[ImageComposer] 成功通过 ${targetModel} (generateContent) 生成全图 AI 艺术融合海报！`);
+          return { imageBase64: imagePart.inlineData.data.trim(), imageModel: targetModel };
         }
       } catch (err) {
         console.warn(`[ImageComposer] 模型 ${targetModel} 生图响应: ${err.message}`);

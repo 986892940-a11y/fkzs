@@ -18,45 +18,28 @@ const bridgeMode = process.argv.includes('--bridge');
 let bridgeManifestPath = '';
 let credentialStorePath = '';
 let secureGeminiKeyConfigured = false;
-let secureSeedreamKeyConfigured = false;
 let secureOpenAIKeyConfigured = false;
-let secureDeepSeekKeyConfigured = false;
-let secureKimiKeyConfigured = false;
-let secureQwenKeyConfigured = false;
 
 const DEFAULT_IMAGE_PROVIDER = 'gemini';
-const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
-const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-4-0-250828';
-const PROVIDER_IDS = ['gemini', 'seedream', 'openai', 'deepseek', 'kimi', 'qwen'];
+const PROVIDER_IDS = ['gemini', 'openai'];
 const PROVIDER_KEY_ENV = {
-  openai: 'OPENAI_API_KEY',
-  deepseek: 'DEEPSEEK_API_KEY',
-  kimi: 'KIMI_API_KEY',
-  qwen: 'DASHSCOPE_API_KEY'
+  openai: 'OPENAI_API_KEY'
 };
 const PROVIDER_DEFAULTS = {
   feedbackProvider: 'gemini',
-  feedbackModel: 'gemini-3.5-flash',
+  feedbackModel: 'gemini-4-neon',
   transcriptionProvider: 'gemini',
-  transcriptionModel: 'gemini-3.5-flash',
+  transcriptionModel: 'gemini-transcribe-1',
   imageProvider: 'gemini',
-  imageModel: 'gemini-3.1-flash-image',
-  openaiBaseUrl: 'https://api.openai.com/v1',
-  deepseekBaseUrl: 'https://api.deepseek.com/v1',
-  kimiBaseUrl: 'https://api.moonshot.ai/v1',
-  qwenBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  seedreamBaseUrl: DEFAULT_SEEDREAM_BASE_URL
+  imageModel: 'gemini-nano-banana-3',
+  openaiBaseUrl: 'https://api.openai.com/v1'
 };
 let modelConfiguration = { ...PROVIDER_DEFAULTS };
 
 function getProviderKeyConfigured() {
   return {
     gemini: secureGeminiKeyConfigured,
-    seedream: secureSeedreamKeyConfigured,
-    openai: secureOpenAIKeyConfigured,
-    deepseek: secureDeepSeekKeyConfigured,
-    kimi: secureKimiKeyConfigured,
-    qwen: secureQwenKeyConfigured
+    openai: secureOpenAIKeyConfigured
   };
 }
 
@@ -69,13 +52,13 @@ function normalizeApiKey(value) {
 }
 
 function normalizeImageProvider(value) {
-  if (['seedream', 'openai', 'qwen'].includes(value)) return value;
+  if (value === 'openai') return 'openai';
   return DEFAULT_IMAGE_PROVIDER;
 }
 
 function normalizeProviderId(value) {
   if (PROVIDER_IDS.includes(value)) return value;
-  throw new Error('不支持的模型服务商');
+  throw new Error('不支持的模型服务商，当前仅支持 Gemini 和 OpenAI');
 }
 
 function normalizeModelName(value, fallback) {
@@ -86,19 +69,49 @@ function normalizeModelName(value, fallback) {
   return model;
 }
 
+function defaultFeedbackModelForProvider(provider) {
+  return provider === 'openai' ? 'gpt-5-mini' : PROVIDER_DEFAULTS.feedbackModel;
+}
+
+function defaultTranscriptionModelForProvider(provider) {
+  return provider === 'openai' ? 'gpt-transcribe' : PROVIDER_DEFAULTS.transcriptionModel;
+}
+
 function defaultImageModelForProvider(provider) {
-  if (provider === 'seedream') return DEFAULT_SEEDREAM_MODEL;
-  if (provider === 'openai') return 'gpt-image-2';
-  if (provider === 'qwen') return 'wan2.6-t2i';
-  return PROVIDER_DEFAULTS.imageModel;
+  return provider === 'openai' ? 'gpt-image-2' : PROVIDER_DEFAULTS.imageModel;
+}
+
+function normalizeFeedbackModelName(provider, value) {
+  const fallback = defaultFeedbackModelForProvider(provider);
+  const model = normalizeModelName(value, fallback);
+  if (provider === 'gemini') {
+    if (!/^gemini-/i.test(model) || /^(gemini-3\.5-flash|gemini-4-argon)$/i.test(model)) return fallback;
+  } else if (/^(gemini-|deepseek-|kimi-|qwen-|doubao-|wan)/i.test(model)) {
+    return fallback;
+  }
+  return model;
+}
+
+function normalizeTranscriptionModelName(provider, value) {
+  const fallback = defaultTranscriptionModelForProvider(provider);
+  const model = normalizeModelName(value, fallback);
+  if (provider === 'gemini') {
+    if (!/^gemini-/i.test(model) || /^(gemini-3\.5-flash|gemini-4-argon)$/i.test(model)) return fallback;
+  } else if (/^(gemini-|deepseek-|kimi-|qwen-|doubao-|wan)/i.test(model)) {
+    return fallback;
+  }
+  return model;
 }
 
 function normalizeImageModelName(provider, value) {
   const fallback = defaultImageModelForProvider(provider);
   const model = normalizeModelName(value, fallback);
   if (/^imagen-/i.test(model)) return fallback;
-  if (provider === 'gemini' && /^doubao-seedream-/i.test(model)) return fallback;
-  if (provider === 'seedream' && !/^doubao-seedream-/i.test(model)) return fallback;
+  if (provider === 'gemini') {
+    if (!/^gemini-/i.test(model) || /^gemini-3\.1-flash-image(-preview)?$/i.test(model)) return fallback;
+  } else if (/^(gemini-|doubao-seedream-|wan|wanx)/i.test(model)) {
+    return fallback;
+  }
   return model;
 }
 
@@ -128,7 +141,7 @@ function normalizeOfficialBaseUrl(value, fallback, allowedHosts, label) {
 
 function normalizeModelConfiguration(input = {}) {
   const raw = input && typeof input === 'object' ? input : {};
-  const feedbackProvider = ['gemini', 'openai', 'deepseek', 'kimi', 'qwen'].includes(raw.feedbackProvider)
+  const feedbackProvider = ['gemini', 'openai'].includes(raw.feedbackProvider)
     ? raw.feedbackProvider
     : PROVIDER_DEFAULTS.feedbackProvider;
   const transcriptionProvider = ['gemini', 'openai'].includes(raw.transcriptionProvider)
@@ -138,16 +151,12 @@ function normalizeModelConfiguration(input = {}) {
 
   return {
     feedbackProvider,
-    feedbackModel: normalizeModelName(raw.feedbackModel, PROVIDER_DEFAULTS.feedbackModel),
+    feedbackModel: normalizeFeedbackModelName(feedbackProvider, raw.feedbackModel),
     transcriptionProvider,
-    transcriptionModel: normalizeModelName(raw.transcriptionModel, PROVIDER_DEFAULTS.transcriptionModel),
+    transcriptionModel: normalizeTranscriptionModelName(transcriptionProvider, raw.transcriptionModel),
     imageProvider,
     imageModel: normalizeImageModelName(imageProvider, raw.imageModel),
-    openaiBaseUrl: normalizeOfficialBaseUrl(raw.openaiBaseUrl, PROVIDER_DEFAULTS.openaiBaseUrl, ['api.openai.com'], 'OpenAI'),
-    deepseekBaseUrl: normalizeOfficialBaseUrl(raw.deepseekBaseUrl, PROVIDER_DEFAULTS.deepseekBaseUrl, ['api.deepseek.com'], 'DeepSeek'),
-    kimiBaseUrl: normalizeOfficialBaseUrl(raw.kimiBaseUrl, PROVIDER_DEFAULTS.kimiBaseUrl, ['api.moonshot.ai', 'api.moonshot.cn'], 'Kimi'),
-    qwenBaseUrl: normalizeOfficialBaseUrl(raw.qwenBaseUrl, PROVIDER_DEFAULTS.qwenBaseUrl, ['dashscope.aliyuncs.com', 'dashscope-intl.aliyuncs.com'], '通义千问'),
-    seedreamBaseUrl: normalizeSeedreamBaseUrl(raw.seedreamBaseUrl)
+    openaiBaseUrl: normalizeOfficialBaseUrl(raw.openaiBaseUrl, PROVIDER_DEFAULTS.openaiBaseUrl, ['api.openai.com'], 'OpenAI')
   };
 }
 
@@ -160,47 +169,6 @@ function applyModelConfiguration(config) {
   process.env.IMAGE_PROVIDER = config.imageProvider;
   process.env.IMAGE_MODEL = config.imageModel;
   process.env.OPENAI_BASE_URL = config.openaiBaseUrl;
-  process.env.DEEPSEEK_BASE_URL = config.deepseekBaseUrl;
-  process.env.KIMI_BASE_URL = config.kimiBaseUrl;
-  process.env.QWEN_BASE_URL = config.qwenBaseUrl;
-  process.env.SEEDREAM_BASE_URL = config.seedreamBaseUrl;
-
-  if (config.imageProvider === 'seedream') {
-    process.env.SEEDREAM_MODEL = config.imageModel;
-  }
-}
-
-function normalizeSeedreamBaseUrl(value) {
-  const rawUrl = typeof value === 'string' && value.trim() ? value.trim() : DEFAULT_SEEDREAM_BASE_URL;
-  let parsedUrl;
-
-  try {
-    parsedUrl = new URL(rawUrl);
-  } catch {
-    throw new Error('豆包生图 Base URL 格式无效');
-  }
-
-  if (
-    parsedUrl.protocol !== 'https:'
-    || parsedUrl.hostname !== 'ark.cn-beijing.volces.com'
-    || parsedUrl.username
-    || parsedUrl.password
-    || parsedUrl.search
-    || parsedUrl.hash
-    || !parsedUrl.pathname.startsWith('/api/v3')
-  ) {
-    throw new Error('豆包生图 Base URL 仅支持官方火山方舟 HTTPS 地址');
-  }
-
-  return parsedUrl.toString().replace(/\/$/, '');
-}
-
-function normalizeSeedreamModel(value) {
-  const model = typeof value === 'string' && value.trim() ? value.trim() : DEFAULT_SEEDREAM_MODEL;
-  if (!/^[a-zA-Z0-9._-]{1,160}$/.test(model)) {
-    throw new Error('豆包生图模型名称格式无效');
-  }
-  return model;
 }
 
 async function readCredentialStore() {
@@ -252,40 +220,11 @@ async function loadSecureGeminiApiKey() {
   }
 }
 
-async function loadImageProviderConfiguration() {
-  const store = await readCredentialStore();
-  const imageProvider = normalizeImageProvider(store.imageProvider);
-  const seedreamBaseUrl = normalizeSeedreamBaseUrl(store.seedreamBaseUrl);
-  const seedreamModel = normalizeSeedreamModel(store.seedreamModel);
-
-  process.env.IMAGE_PROVIDER = imageProvider;
-  process.env.SEEDREAM_BASE_URL = seedreamBaseUrl;
-  process.env.SEEDREAM_MODEL = seedreamModel;
-
-  if (typeof store.seedreamApiKey !== 'string' || !store.seedreamApiKey) {
-    secureSeedreamKeyConfigured = false;
-    delete process.env.SEEDREAM_API_KEY;
-    return;
-  }
-
-  try {
-    assertSecureStorageAvailable();
-    process.env.SEEDREAM_API_KEY = normalizeApiKey(
-      safeStorage.decryptString(Buffer.from(store.seedreamApiKey, 'base64'))
-    );
-    secureSeedreamKeyConfigured = true;
-  } catch (error) {
-    secureSeedreamKeyConfigured = false;
-    delete process.env.SEEDREAM_API_KEY;
-    console.warn('[Electron Main] 无法读取已保存的豆包生图 API Key:', error.message);
-  }
-}
-
 async function saveSecureGeminiApiKey(value) {
   assertSecureStorageAvailable();
   const apiKey = normalizeApiKey(value);
   const store = await readCredentialStore();
-  store.schemaVersion = 2;
+  store.schemaVersion = 3;
   store.geminiApiKey = safeStorage.encryptString(apiKey).toString('base64');
   await writeCredentialStore(store);
   process.env.GEMINI_API_KEY = apiKey;
@@ -300,46 +239,10 @@ async function clearSecureGeminiApiKey() {
   secureGeminiKeyConfigured = false;
 }
 
-async function saveImageProviderConfiguration(input) {
-  const config = input && typeof input === 'object' ? input : {};
-  const imageProvider = normalizeImageProvider(config.imageProvider);
-  const seedreamBaseUrl = normalizeSeedreamBaseUrl(config.seedreamBaseUrl);
-  const seedreamModel = normalizeSeedreamModel(config.seedreamModel);
-  const store = await readCredentialStore();
-
-  store.schemaVersion = 2;
-  store.imageProvider = imageProvider;
-  store.seedreamBaseUrl = seedreamBaseUrl;
-  store.seedreamModel = seedreamModel;
-
-  if (typeof config.seedreamApiKey === 'string' && config.seedreamApiKey.trim()) {
-    assertSecureStorageAvailable();
-    const apiKey = normalizeApiKey(config.seedreamApiKey);
-    store.seedreamApiKey = safeStorage.encryptString(apiKey).toString('base64');
-    process.env.SEEDREAM_API_KEY = apiKey;
-    secureSeedreamKeyConfigured = true;
-  }
-
-  await writeCredentialStore(store);
-  process.env.IMAGE_PROVIDER = imageProvider;
-  process.env.SEEDREAM_BASE_URL = seedreamBaseUrl;
-  process.env.SEEDREAM_MODEL = seedreamModel;
-}
-
-async function clearSecureSeedreamApiKey() {
-  const store = await readCredentialStore();
-  delete store.seedreamApiKey;
-  await writeCredentialStore(store);
-  delete process.env.SEEDREAM_API_KEY;
-  secureSeedreamKeyConfigured = false;
-}
-
 function decryptStoredProviderKey(store, provider) {
   const encryptedValue = provider === 'gemini'
     ? store.geminiApiKey
-    : provider === 'seedream'
-      ? store.seedreamApiKey
-      : store.providerApiKeys?.[provider];
+    : store.providerApiKeys?.[provider];
   if (typeof encryptedValue !== 'string' || !encryptedValue) return '';
   assertSecureStorageAvailable();
   return normalizeApiKey(safeStorage.decryptString(Buffer.from(encryptedValue, 'base64')));
@@ -351,16 +254,8 @@ function applyProviderApiKey(provider, apiKey) {
     secureGeminiKeyConfigured = true;
     return;
   }
-  if (provider === 'seedream') {
-    process.env.SEEDREAM_API_KEY = apiKey;
-    secureSeedreamKeyConfigured = true;
-    return;
-  }
   process.env[PROVIDER_KEY_ENV[provider]] = apiKey;
   if (provider === 'openai') secureOpenAIKeyConfigured = true;
-  if (provider === 'deepseek') secureDeepSeekKeyConfigured = true;
-  if (provider === 'kimi') secureKimiKeyConfigured = true;
-  if (provider === 'qwen') secureQwenKeyConfigured = true;
 }
 
 async function loadModelConfiguration() {
@@ -369,10 +264,7 @@ async function loadModelConfiguration() {
     feedbackModel: process.env.FEEDBACK_MODEL,
     transcriptionModel: process.env.TRANSCRIPTION_MODEL,
     imageProvider: store.imageProvider || process.env.IMAGE_PROVIDER,
-    imageModel: store.imageProvider === 'seedream'
-      ? (store.seedreamModel || process.env.SEEDREAM_MODEL)
-      : (store.imageModel || process.env.IMAGE_MODEL),
-    seedreamBaseUrl: store.seedreamBaseUrl || process.env.SEEDREAM_BASE_URL
+    imageModel: store.imageModel || process.env.IMAGE_MODEL
   };
   const storedConfig = store.modelConfiguration && typeof store.modelConfiguration === 'object'
     ? store.modelConfiguration
@@ -399,8 +291,6 @@ async function saveModelConfiguration(input) {
   store.schemaVersion = 3;
   store.modelConfiguration = config;
   store.imageProvider = config.imageProvider;
-  store.seedreamBaseUrl = config.seedreamBaseUrl;
-  if (config.imageProvider === 'seedream') store.seedreamModel = config.imageModel;
   if (!store.providerApiKeys || typeof store.providerApiKeys !== 'object' || Array.isArray(store.providerApiKeys)) {
     store.providerApiKeys = {};
   }
@@ -412,7 +302,6 @@ async function saveModelConfiguration(input) {
     const apiKey = normalizeApiKey(submittedKey);
     const encryptedKey = safeStorage.encryptString(apiKey).toString('base64');
     if (provider === 'gemini') store.geminiApiKey = encryptedKey;
-    else if (provider === 'seedream') store.seedreamApiKey = encryptedKey;
     else store.providerApiKeys[provider] = encryptedKey;
     applyProviderApiKey(provider, apiKey);
   }
@@ -426,38 +315,26 @@ async function clearSecureProviderApiKey(providerValue) {
   const provider = normalizeProviderId(providerValue);
   const store = await readCredentialStore();
   if (provider === 'gemini') delete store.geminiApiKey;
-  else if (provider === 'seedream') delete store.seedreamApiKey;
   else if (store.providerApiKeys) delete store.providerApiKeys[provider];
   await writeCredentialStore(store);
 
   if (provider === 'gemini') {
     delete process.env.GEMINI_API_KEY;
     secureGeminiKeyConfigured = false;
-  } else if (provider === 'seedream') {
-    delete process.env.SEEDREAM_API_KEY;
-    secureSeedreamKeyConfigured = false;
   } else {
     delete process.env[PROVIDER_KEY_ENV[provider]];
     if (provider === 'openai') secureOpenAIKeyConfigured = false;
-    if (provider === 'deepseek') secureDeepSeekKeyConfigured = false;
-    if (provider === 'kimi') secureKimiKeyConfigured = false;
-    if (provider === 'qwen') secureQwenKeyConfigured = false;
   }
   return getCredentialStatus();
 }
 
 function providerBaseUrl(provider, config) {
   if (provider === 'openai') return config.openaiBaseUrl;
-  if (provider === 'deepseek') return config.deepseekBaseUrl;
-  if (provider === 'kimi') return config.kimiBaseUrl;
-  if (provider === 'qwen') return config.qwenBaseUrl;
-  if (provider === 'seedream') return config.seedreamBaseUrl;
   return 'https://generativelanguage.googleapis.com/v1beta';
 }
 
 function getStoredProviderApiKey(provider) {
   if (provider === 'gemini') return process.env.GEMINI_API_KEY || '';
-  if (provider === 'seedream') return process.env.SEEDREAM_API_KEY || '';
   return process.env[PROVIDER_KEY_ENV[provider]] || '';
 }
 
@@ -499,28 +376,28 @@ function classifyModelCapabilities(provider, modelName, metadata = {}) {
   if (provider === 'gemini') {
     const methods = metadata.supportedGenerationMethods || metadata.supported_actions || metadata.supportedActions || [];
     const supportsGenerateContent = methods.includes('generateContent');
-    const specialistModel = /(antigravity|aqa|deep-research|computer-use|robotics|gemma|lyria|veo|tts|live|realtime)/.test(model);
-    const image = /(image|imagen|nano-banana)/.test(model);
+    const isRetired = /^gemini-4-argon$/.test(model);
+    if (isRetired) return { image: false, transcription: false, text: false };
+    const dedicatedTranscribe = /transcribe/.test(model) && !/live/.test(model);
+    const specialistModel = /(antigravity|aqa|deep-research|computer-use|robotics|gemma|lyria|veo|tts|live|realtime|omni|embedding|decision|genie)/.test(model);
+    const image = /(nano-banana|flash-image|pro-image)/.test(model);
     return {
-      image,
-      transcription: supportsGenerateContent && /^gemini-/.test(model) && !specialistModel && !image,
-      text: supportsGenerateContent && !specialistModel && !image
+      image: supportsGenerateContent && image,
+      transcription: supportsGenerateContent && (dedicatedTranscribe || (/^gemini-/.test(model) && !specialistModel && !image)),
+      text: supportsGenerateContent && !specialistModel && !image && !dedicatedTranscribe
     };
   }
   return {
-    image: /(image|imagen|dall-e|seedream|wanx|wan[0-9])/.test(model),
-    transcription: /(transcribe|whisper|asr)/.test(model),
-    text: !/(embedding|moderation|tts|speech|realtime|audio|transcribe|whisper|asr|image|imagen|dall-e|seedream|wanx|wan[0-9])/.test(model)
+    image: /(gpt-image|dall-e)/.test(model),
+    transcription: /(transcribe|whisper)/.test(model) && !/(live|realtime)/.test(model),
+    text: !/(embedding|moderation|tts|speech|realtime|audio|transcribe|whisper|image|dall-e|sora)/.test(model)
   };
 }
 
 function getCredentialStatus() {
   return {
     geminiConfigured: secureGeminiKeyConfigured,
-    seedreamConfigured: secureSeedreamKeyConfigured,
     imageProvider: normalizeImageProvider(process.env.IMAGE_PROVIDER),
-    seedreamBaseUrl: process.env.SEEDREAM_BASE_URL || DEFAULT_SEEDREAM_BASE_URL,
-    seedreamModel: process.env.SEEDREAM_MODEL || DEFAULT_SEEDREAM_MODEL,
     providerKeyConfigured: getProviderKeyConfigured(),
     modelConfiguration,
     secureStorageAvailable: safeStorage.isEncryptionAvailable(),
@@ -638,22 +515,6 @@ function setupIpcHandlers() {
     return { geminiConfigured: false };
   });
 
-  ipcMain.handle('credentials:save-image-provider', async (event, config) => {
-    if (!mainWindow || event.sender !== mainWindow.webContents) {
-      throw new Error('未授权的模型设置保存请求');
-    }
-    await saveImageProviderConfiguration(config);
-    return getCredentialStatus();
-  });
-
-  ipcMain.handle('credentials:clear-seedream-key', async (event) => {
-    if (!mainWindow || event.sender !== mainWindow.webContents) {
-      throw new Error('未授权的凭据删除请求');
-    }
-    await clearSecureSeedreamApiKey();
-    return getCredentialStatus();
-  });
-
   ipcMain.handle('credentials:save-model-configuration', async (event, configuration) => {
     if (!mainWindow || event.sender !== mainWindow.webContents) {
       throw new Error('未授权的模型设置保存请求');
@@ -706,7 +567,6 @@ function setupIpcHandlers() {
 app.whenReady().then(async () => {
   credentialStorePath = path.join(app.getPath('userData'), 'credentials.json');
   await loadSecureGeminiApiKey();
-  await loadImageProviderConfiguration();
   await loadModelConfiguration();
   await startBackendService();
   await publishBridgeManifest();

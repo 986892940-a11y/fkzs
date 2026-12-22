@@ -268,7 +268,11 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
       }
 
       console.log(`[Server] 正在为【${studentGrade || '未指定'}】学员音频生成反馈 (语气: ${feedbackTone || '严谨鼓励'}):`, targetAudioPath);
-      if ((process.env.FEEDBACK_PROVIDER || 'gemini') === 'gemini' && (process.env.TRANSCRIPTION_PROVIDER || 'gemini') === 'gemini') {
+      if (
+        (process.env.FEEDBACK_PROVIDER || 'gemini') === 'gemini'
+        && (process.env.TRANSCRIPTION_PROVIDER || 'gemini') === 'gemini'
+        && !/transcribe/i.test(process.env.TRANSCRIPTION_MODEL || '')
+      ) {
         feedback = await generateFeedbackFromAudio(targetAudioPath, mimeType, studentName, feedbackTone);
       } else {
         const transcriptText = await transcribeWithConfiguredProvider(targetAudioPath, mimeType);
@@ -283,7 +287,7 @@ app.post('/api/generate-feedback', upload.single('audioFile'), async (req, res) 
     let imageModel = null;
     try {
       if (posterMode !== 'none') {
-        console.log(`[Server] 正在调用 ${process.env.IMAGE_PROVIDER === 'seedream' ? '豆包 Seedream' : 'Gemini'} 海报模型 (海报模式: ${posterMode || 'single'}, 主题: ${imageStyle || '宋代山水画意境'})...`);
+        console.log(`[Server] 正在调用 ${process.env.IMAGE_PROVIDER === 'openai' ? 'OpenAI' : 'Gemini'} 海报模型 (海报模式: ${posterMode || 'single'}, 主题: ${imageStyle || '宋代山水画意境'})...`);
         const imgRes = await composeKnowledgeCardImageWithProvider({
           transcript: transcript || feedback,
           feedbackText: feedback,
@@ -332,7 +336,7 @@ app.post('/api/regenerate-poster', async (req, res) => {
       return res.status(400).json({ success: false, message: '反馈文本不能为空' });
     }
 
-    console.log(`[Server] 正在使用 ${process.env.IMAGE_PROVIDER === 'seedream' ? '豆包 Seedream' : 'Gemini'} 根据修正后的最新文本重新生成 2K 知识海报... (主题: ${imageStyle || '宋代山水画意境'})`);
+    console.log(`[Server] 正在使用 ${process.env.IMAGE_PROVIDER === 'openai' ? 'OpenAI' : 'Gemini'} 根据修正后的最新文本重新生成 2K 知识海报... (主题: ${imageStyle || '宋代山水画意境'})`);
     const imgRes = await composeKnowledgeCardImageWithProvider({
       transcript: feedbackText,
       feedbackText: feedbackText,

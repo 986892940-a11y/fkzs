@@ -30,48 +30,49 @@ const DEFAULT_QUICK_THEMES = [
   '水彩清爽插画'
 ];
 
-const DEFAULT_SEEDREAM_BASE_URL = 'https://ark.cn-beijing.volces.com/api/v3';
-const DEFAULT_SEEDREAM_MODEL = 'doubao-seedream-4-0-250828';
 const PROVIDER_LABELS = {
   gemini: 'Gemini',
-  seedream: '豆包 Seedream',
-  openai: 'OpenAI',
-  deepseek: 'DeepSeek',
-  kimi: 'Kimi',
-  qwen: '通义千问'
+  openai: 'OpenAI'
 };
 const DEFAULT_MODEL_CONFIGURATION = {
   feedbackProvider: 'gemini',
-  feedbackModel: 'gemini-3.5-flash',
+  feedbackModel: 'gemini-4-neon',
   transcriptionProvider: 'gemini',
-  transcriptionModel: 'gemini-3.5-flash',
+  transcriptionModel: 'gemini-transcribe-1',
   imageProvider: 'gemini',
-  imageModel: 'gemini-3.1-flash-image',
-  openaiBaseUrl: 'https://api.openai.com/v1',
-  deepseekBaseUrl: 'https://api.deepseek.com/v1',
-  kimiBaseUrl: 'https://api.moonshot.ai/v1',
-  qwenBaseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1',
-  seedreamBaseUrl: DEFAULT_SEEDREAM_BASE_URL
+  imageModel: 'gemini-nano-banana-3',
+  openaiBaseUrl: 'https://api.openai.com/v1'
 };
 const DEFAULT_MODELS_BY_TASK = {
   feedback: {
-    gemini: 'gemini-3.5-flash', openai: 'gpt-5-mini', deepseek: 'deepseek-v4-flash', kimi: 'kimi-k2.6', qwen: 'qwen-plus'
+    gemini: 'gemini-4-neon',
+    openai: 'gpt-5-mini'
   },
-  transcription: { gemini: 'gemini-3.5-flash', openai: 'gpt-4o-mini-transcribe' },
-  image: { gemini: 'gemini-3.1-flash-image', seedream: DEFAULT_SEEDREAM_MODEL, openai: 'gpt-image-2', qwen: 'wan2.6-t2i' }
+  transcription: {
+    gemini: 'gemini-transcribe-1',
+    openai: 'gpt-transcribe'
+  },
+  image: {
+    gemini: 'gemini-nano-banana-3',
+    openai: 'gpt-image-2'
+  }
 };
 
 function modelPriority(task, provider, model) {
   const normalized = model.toLowerCase();
   const preferred = DEFAULT_MODELS_BY_TASK[task]?.[provider];
   if (model === preferred) return 0;
-  if (task === 'transcription' && provider === 'openai' && /gpt-4o.*transcribe/.test(normalized)) return 1;
-  if (task === 'transcription' && provider === 'gemini' && /^gemini-(3\.6|3\.5|3\.1|2\.5)-(flash|pro)/.test(normalized)) return 1;
-  if (task === 'feedback' && /(^gpt-5|deepseek-v4|kimi-k|qwen-(plus|max)|gemini-(3\.6|3\.5|3\.1|2\.5))/.test(normalized)) return 1;
-  if (task === 'image' && /(gpt-image|flash-image|seedream|wan2\.[56]|wanx2)/.test(normalized)) return 1;
-  if (/-latest$/.test(normalized)) return 2;
-  if (normalized.includes('preview')) return 4;
-  return 3;
+  if (task === 'transcription' && provider === 'gemini' && /^(gemini-transcribe-1|gemini-3\.5-transcribe)$/.test(normalized)) return 1;
+  if (task === 'transcription' && provider === 'gemini' && /^gemini-(4-(helium|hydrogen|neon)|3\.8-flash)$/.test(normalized)) return 2;
+  if (task === 'transcription' && provider === 'openai' && /^(gpt-transcribe|gpt-4o.*transcribe)$/.test(normalized)) return 1;
+  if (task === 'feedback' && provider === 'gemini' && /^gemini-4-(neon|helium|carbon|hydrogen)$/.test(normalized)) return 1;
+  if (task === 'feedback' && provider === 'gemini' && /^gemini-(helium|3\.[876]-flash)$/.test(normalized)) return 2;
+  if (task === 'feedback' && provider === 'openai' && /^gpt-5(\.[24])?(-mini|-nano)?$/.test(normalized)) return 1;
+  if (task === 'image' && /^(gemini-nano-banana-3|gemini-nano-banana-2\.1|gpt-image-2(\.[56])?)$/.test(normalized)) return 1;
+  if (task === 'image' && /(gpt-image|flash-image|pro-image|nano-banana)/.test(normalized)) return 2;
+  if (/-latest$/.test(normalized)) return 3;
+  if (normalized.includes('preview')) return 5;
+  return 4;
 }
 
 function ModelPicker({ task, provider, selectedModel, models, onChange }) {
@@ -125,7 +126,7 @@ export default function App() {
   const [posterMode, setPosterMode] = useState(() => localStorage.getItem('poster_mode') || 'single'); // single, multi, none
   const [audioInsertMode, setAudioInsertMode] = useState(() => localStorage.getItem('audio_insert_mode') || 'replace'); // replace, append
   const [autoFetchMemos, setAutoFetchMemos] = useState(() => localStorage.getItem('auto_fetch_memos') !== 'false');
-  const [credentialStatus, setCredentialStatus] = useState({ loading: true, geminiConfigured: false, seedreamConfigured: false, secureStorageAvailable: false });
+  const [credentialStatus, setCredentialStatus] = useState({ loading: true, geminiConfigured: false, secureStorageAvailable: false });
   const [credentialNotice, setCredentialNotice] = useState('');
   const [modelConfiguration, setModelConfiguration] = useState(DEFAULT_MODEL_CONFIGURATION);
   const [providerApiKeyInputs, setProviderApiKeyInputs] = useState({});
@@ -292,7 +293,6 @@ export default function App() {
     const filtered = available.filter((entry) => {
       if (!entry.capabilities?.[capability]) return false;
       if (capability === 'image' && /^imagen-/i.test(entry.id)) return false;
-      if (provider === 'qwen' && capability === 'image') return /^(wan|wanx)/i.test(entry.id);
       return true;
     });
     const models = filtered.length ? filtered.map((entry) => entry.id) : [];
@@ -1229,7 +1229,7 @@ export default function App() {
                   <div className="settings-item">
                     <div>
                       <div className="settings-label">海报生图模型</div>
-                      <div className="settings-desc">在“模型服务”中选择 Gemini、豆包、OpenAI 或通义千问。只替换海报生图，PDF 排版不变。</div>
+                      <div className="settings-desc">在“模型服务”中选择 Gemini 或 OpenAI。只替换海报生图，PDF 排版不变。</div>
                     </div>
                     <button type="button" className="btn-secondary" onClick={() => setActiveSettingsTab('models')}>配置模型</button>
                   </div>
@@ -1265,7 +1265,7 @@ export default function App() {
                     <label style={{ width: '100%' }}>
                       <div className="settings-desc">反馈文本</div>
                       <select value={modelConfiguration.feedbackProvider} onChange={(e) => selectTaskProvider('feedback', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
-                        <option value="gemini">Gemini</option><option value="openai">OpenAI</option><option value="deepseek">DeepSeek</option><option value="kimi">Kimi</option><option value="qwen">通义千问</option>
+                        <option value="gemini">Gemini</option><option value="openai">OpenAI</option>
                       </select>
                       <ModelPicker
                         task="feedback"
@@ -1291,7 +1291,7 @@ export default function App() {
                     <label style={{ width: '100%' }}>
                       <div className="settings-desc">知识图谱海报</div>
                       <select value={modelConfiguration.imageProvider} onChange={(e) => selectTaskProvider('image', e.target.value)} className="form-select" style={{ width: '100%', marginTop: '0.3rem' }}>
-                        <option value="gemini">Gemini</option><option value="seedream">豆包 Seedream</option><option value="openai">OpenAI</option><option value="qwen">通义千问</option>
+                        <option value="gemini">Gemini</option><option value="openai">OpenAI</option>
                       </select>
                       <ModelPicker
                         task="image"
@@ -1303,8 +1303,8 @@ export default function App() {
                     </label>
                   </div>
 
-                  {['gemini', 'openai', 'deepseek', 'kimi', 'qwen', 'seedream'].map((provider) => {
-                    const baseUrlField = provider === 'openai' ? 'openaiBaseUrl' : provider === 'deepseek' ? 'deepseekBaseUrl' : provider === 'kimi' ? 'kimiBaseUrl' : provider === 'qwen' ? 'qwenBaseUrl' : provider === 'seedream' ? 'seedreamBaseUrl' : '';
+                  {['gemini', 'openai'].map((provider) => {
+                    const baseUrlField = provider === 'openai' ? 'openaiBaseUrl' : '';
                     const isConfigured = credentialStatus.providerKeyConfigured?.[provider];
                     return (
                       <details key={provider} className="settings-item" defaultOpen={!isConfigured}>

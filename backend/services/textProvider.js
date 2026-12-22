@@ -8,10 +8,7 @@ const __dirname = path.dirname(__filename);
 const PROMPT_FILE_PATH = path.resolve(__dirname, '../../docs/prompt.md');
 
 const PROVIDER_ENV = {
-  openai: { key: 'OPENAI_API_KEY', baseUrl: 'OPENAI_BASE_URL' },
-  deepseek: { key: 'DEEPSEEK_API_KEY', baseUrl: 'DEEPSEEK_BASE_URL' },
-  kimi: { key: 'KIMI_API_KEY', baseUrl: 'KIMI_BASE_URL' },
-  qwen: { key: 'DASHSCOPE_API_KEY', baseUrl: 'QWEN_BASE_URL' }
+  openai: { key: 'OPENAI_API_KEY', baseUrl: 'OPENAI_BASE_URL' }
 };
 
 function getSystemPrompt() {
